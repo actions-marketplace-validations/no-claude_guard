@@ -6,6 +6,7 @@ import path from 'node:path';
 import { execFileSync, spawnSync } from 'node:child_process';
 import {
   RelicenseSafetyError,
+  ScrubSafetyError,
   applyShield,
   auditRepository,
   checkPr,
@@ -13,7 +14,9 @@ import {
   handleMcpMessage,
   isShieldEnabled,
   parseAnthropicIpFeed,
+  renderMitnc11License,
   revertShield,
+  scrubHistory,
   switchShield,
   upsertBatchPullRequest,
 } from '../index.js';
@@ -281,10 +284,10 @@ test('Strict mode handles Monorepo workspaces (npm/pnpm + Cargo workspace) and H
   const fmBlock = readme.slice(0, fmEndIdx);
   const bodyBlock = readme.slice(fmEndIdx);
   assert.match(fmBlock, /^license: other$/m);
-  assert.match(fmBlock, /^license_name: mitnc-1\.0$/m);
+  assert.match(fmBlock, /^license_name: mitnc-1\.1$/m);
   assert.match(fmBlock, /^license_link: LICENSE$/m);
   assert.doesNotMatch(fmBlock, /no-claude-badge/);
-  assert.match(bodyBlock, /License-MITNC--1\.0/);
+  assert.match(bodyBlock, /License-MITNC--1\.1/);
 });
 
 test('Multi-contributor and GPL safety checks block accidental strict relicensing and auto-downgrade in batch mode', (t) => {
@@ -527,7 +530,7 @@ test('One-click on / off / toggle remembers options and losslessly restores orig
   assert.equal(onRes.action, 'turned-on');
   assert.equal(onRes.modeApplied, 'strict');
   assert.equal(isShieldEnabled(dir), true);
-  assert.match(fs.readFileSync(path.join(dir, 'LICENSE'), 'utf8'), /MITNC-1\.0/);
+  assert.match(fs.readFileSync(path.join(dir, 'LICENSE'), 'utf8'), /MITNC-1\.1/);
   assert.ok(fs.existsSync(path.join(dir, '.no-claude/edge-blocking-rules.md')));
 
   // 2. Toggle -> turns OFF and restores original MIT LICENSE, package.json, Cargo.toml, & HF README byte-for-byte!
@@ -547,7 +550,7 @@ test('One-click on / off / toggle remembers options and losslessly restores orig
   assert.equal(reOnRes.action, 'turned-on');
   assert.equal(reOnRes.modeApplied, 'strict');
   assert.equal(isShieldEnabled(dir), true);
-  assert.match(fs.readFileSync(path.join(dir, 'LICENSE'), 'utf8'), /MITNC-1\.0/);
+  assert.match(fs.readFileSync(path.join(dir, 'LICENSE'), 'utf8'), /MITNC-1\.1/);
   assert.ok(fs.existsSync(path.join(dir, '.no-claude/edge-blocking-rules.md')));
 
   // 4. Turn OFF with --purge -> restores originals AND removes .no-claude/state.json completely
@@ -612,5 +615,126 @@ test('Zero-dependency MCP server handles initialize, tools/list, tools/call and 
   const outLines = proc.stdout.trim().split(/\r?\n/);
   assert.equal(outLines.length, 2);
   assert.equal(JSON.parse(outLines[0]).id, 10);
-  assert.equal(JSON.parse(outLines[1]).result.tools.length, 6);
+  assert.equal(JSON.parse(outLines[1]).result.tools.length, 7);
+});
+
+test('MITNC-1.1 default vs frozen MITNC-1.0 option + Dockerfile OCI label support', (t) => {
+  const dir = makeTempDir('mitnc-versions');
+  t.after(() => fs.rmSync(dir, { recursive: true, force: true }));
+
+  fs.writeFileSync(path.join(dir, 'LICENSE'), SAMPLE_MIT, 'utf8');
+  fs.writeFileSync(
+    path.join(dir, 'Dockerfile'),
+    'FROM node:22-alpine\nLABEL org.opencontainers.image.licenses="MIT"\n',
+    'utf8'
+  );
+
+  // Default MITNC-1.1
+  const res11 = applyShield({ rootDir: dir, mode: 'strict', author: 'Alice' });
+  assert.equal(res11.mitncVersionApplied, '1.1');
+  assert.match(
+    fs.readFileSync(path.join(dir, 'LICENSE'), 'utf8'),
+    /MIT \+ No Capture License \(MITNC-1\.1\)/
+  );
+  assert.match(
+    fs.readFileSync(path.join(dir, 'Dockerfile'), 'utf8'),
+    /org\.opencontainers\.image\.licenses="LicenseRef-MITNC-1\.1"/
+  );
+
+  // Explicit frozen MITNC-1.0
+  const res10 = applyShield({
+    rootDir: dir,
+    mode: 'strict',
+    mitncVersion: '1.0',
+    author: 'Alice',
+  });
+  assert.equal(res10.mitncVersionApplied, '1.0');
+  assert.match(
+    fs.readFileSync(path.join(dir, 'LICENSE'), 'utf8'),
+    /MIT \+ NO CLAUDE License \(MITNC-1\.0\)/
+  );
+  assert.match(
+    fs.readFileSync(path.join(dir, 'Dockerfile'), 'utf8'),
+    /org\.opencontainers\.image\.licenses="LicenseRef-MITNC-1\.0"/
+  );
+  assert.ok(renderMitnc11License('2026', 'The Shop').includes('Section 2(e)'));
+});
+
+test('scrubHistory refuses shallow clones, preserves pre-taint SHAs, backs up refs, and scrubs Claude trailers', (t) => {
+  const originDir = makeTempDir('scrub-origin');
+  const shallowDir = makeTempDir('scrub-shallow');
+  t.after(() => {
+    fs.rmSync(originDir, { recursive: true, force: true });
+    fs.rmSync(shallowDir, { recursive: true, force: true });
+  });
+
+  initGitRepo(originDir);
+  fs.writeFileSync(path.join(originDir, 'a.txt'), 'v1\n', 'utf8');
+  commitAll(originDir, 'feat: clean commit 1');
+  const cleanSha1 = execFileSync('git', ['rev-parse', 'HEAD'], {
+    cwd: originDir,
+    encoding: 'utf8',
+  }).trim();
+
+  fs.writeFileSync(path.join(originDir, 'b.txt'), 'v2\n', 'utf8');
+  commitAll(
+    originDir,
+    'feat: assisted change\n\nCo-Authored-By: Claude <noreply@anthropic.com>\nGenerated with [Claude Code](https://claude.ai/code)'
+  );
+
+  fs.writeFileSync(path.join(originDir, 'c.txt'), 'v3\n', 'utf8');
+  commitAll(originDir, 'feat: clean follow-up commit');
+
+  // 1. Verify shallow clone is refused cleanly
+  execFileSync(
+    'git',
+    ['clone', '--depth', '1', `file://${originDir.replace(/\\/g, '/')}`, shallowDir],
+    { stdio: 'ignore' }
+  );
+  assert.throws(
+    () => scrubHistory({ rootDir: shallowDir }),
+    (err: unknown) => {
+      assert.ok(err instanceof ScrubSafetyError);
+      assert.match(err.message, /shallow clone/i);
+      return true;
+    }
+  );
+
+  // 2. Dry run previews exact counts without changing HEAD
+  const oldHead = execFileSync('git', ['rev-parse', 'HEAD'], {
+    cwd: originDir,
+    encoding: 'utf8',
+  }).trim();
+  const preview = scrubHistory({ rootDir: originDir, dryRun: true });
+  assert.equal(preview.untouchedCommitsPreserved, 1);
+  assert.equal(preview.taintedCommits.length, 1);
+  assert.equal(preview.reparentedCleanCommits, 1);
+  assert.equal(
+    execFileSync('git', ['rev-parse', 'HEAD'], {
+      cwd: originDir,
+      encoding: 'utf8',
+    }).trim(),
+    oldHead
+  );
+
+  // 3. Real scrub preserves cleanSha1 untouched, backs up refs, and passes checkPr afterward!
+  const result = scrubHistory({ rootDir: originDir });
+  assert.equal(result.untouchedCommitsPreserved, 1);
+  assert.equal(result.taintedCommits.length, 1);
+  assert.ok(result.backupNamespace?.startsWith('refs/no-claude-backup/'));
+  assert.ok(result.backedUpRefsCount >= 1);
+  assert.match(result.recommendedPushCommand || '', /--force-with-lease/);
+
+  // Verify clean commit #1 kept its EXACT original SHA!
+  const rootCommitAfter = execFileSync('git', ['rev-list', '--max-parents=0', 'HEAD'], {
+    cwd: originDir,
+    encoding: 'utf8',
+  }).trim();
+  assert.equal(rootCommitAfter, cleanSha1, 'Pre-taint ancestor SHA must remain identical');
+
+  // Verify checkPr now passes 100% cleanly!
+  assert.equal(checkPr({ rootDir: originDir }).passed, true);
+  // Verify files are intact
+  assert.equal(fs.readFileSync(path.join(originDir, 'b.txt'), 'utf8'), 'v2\n');
+  assert.equal(fs.readFileSync(path.join(originDir, 'c.txt'), 'utf8'), 'v3\n');
 });

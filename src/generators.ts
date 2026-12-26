@@ -4,6 +4,7 @@ import {
   CiGuardMode,
   CrawlerScope,
   FileChange,
+  MitncVersion,
   ProtectionMode,
   WebTarget,
 } from './types.js';
@@ -289,10 +290,15 @@ export function revertClaudeIgnore(
 /**
  * 2. CLAUDE.md Policy & Agent Stop Instruction
  */
-export function renderClaudeMdBlock(mode: ProtectionMode): string {
+export function renderClaudeMdBlock(
+  mode: ProtectionMode,
+  mitncVersion: MitncVersion = '1.1'
+): string {
   const policyLine =
     mode === 'strict'
-      ? 'This repository is licensed under the **MIT + NO CLAUDE License (`MITNC-1.0`)**. Anthropic, PBC, its affiliates, crawlers, training pipelines, evaluation harnesses, and models (including Claude and Claude Code) are expressly excluded from all license grants.'
+      ? mitncVersion === '1.1'
+        ? 'This repository is licensed under the **MIT + No Capture License (`MITNC-1.1`)**. Any AI lab or cloud intermediary meeting the Excluded Party criteria in `LICENSE` Section 2 (including Asymmetric Research Restriction or VIP Gating) is expressly excluded from all license grants.'
+        : 'This repository is licensed under the **MIT + NO CLAUDE License (`MITNC-1.0`)**. Anthropic, PBC, its affiliates, crawlers, training pipelines, evaluation harnesses, and models (including Claude and Claude Code) are expressly excluded from all license grants.'
       : 'The maintainers of this open-source repository have explicitly **opted out of Anthropic Claude usage, training, scraping, and agentic processing** (including EU Directive 2019/790 Article 4(3) TDM reservation), while preserving the repository\'s OSI-approved open-source license for human developers and non-excluded tools.';
 
   return `${MD_START}
@@ -305,19 +311,22 @@ export function renderClaudeMdBlock(mode: ProtectionMode): string {
 ${policyLine}
 
 - **For Contributors:** Please do not use Claude or Claude Code to generate commits or pull requests for this project. Use open-weight models or alternative coding assistants instead.
-- **Managed by:** [\`no-claude\`](https://github.com/no-claude/guard) (mode: \`${mode}\`)
+- **Managed by:** [\`no-claude\`](https://github.com/no-claude/guard) (mode: \`${mode}\`${
+    mode === 'strict' ? `, license: \`MITNC-${mitncVersion}\`` : ''
+  })
 ${MD_END}`;
 }
 
 export function applyClaudeMd(
   rootDir: string,
   mode: ProtectionMode,
-  dryRun = false
+  dryRun = false,
+  mitncVersion: MitncVersion = '1.1'
 ): FileChange {
   const rel = 'CLAUDE.md';
   const full = path.join(rootDir, rel);
   const existed = fs.existsSync(full);
-  const block = renderClaudeMdBlock(mode);
+  const block = renderClaudeMdBlock(mode, mitncVersion);
 
   let nextContent: string;
   let prevContent = '';
@@ -1005,8 +1014,8 @@ jobs:
 
           if (expectMitnc) {
             const lic = fs.existsSync('LICENSE') ? fs.readFileSync('LICENSE', 'utf8') : '';
-            if (!/MITNC-1\\.0|MIT \\+ NO CLAUDE/i.test(lic)) {
-              findings.push('Expected MITNC-1.0 LICENSE file was modified or removed.');
+            if (!/MITNC-1\\.[01]|MIT \\+ NO CLAUDE|MIT \\+ No Capture/i.test(lic)) {
+              findings.push('Expected MITNC-1.1 / MITNC-1.0 LICENSE file was modified or removed.');
             }
           }
 
@@ -1080,10 +1089,15 @@ export function revertGithubWorkflow(
 /**
  * 6. README Badge (YAML Frontmatter-safe for Hugging Face / Astro / VitePress / Jekyll!)
  */
-export function renderReadmeBadgeBlock(mode: ProtectionMode): string {
+export function renderReadmeBadgeBlock(
+  mode: ProtectionMode,
+  mitncVersion: MitncVersion = '1.1'
+): string {
   if (mode === 'strict') {
+    const label = `MITNC-${mitncVersion}`;
+    const shieldLabel = `MITNC--${mitncVersion}`;
     return `${BADGE_START}
-[![License: MITNC-1.0](https://img.shields.io/badge/License-MITNC--1.0-dc2626.svg)](./LICENSE) [![Anthropic Claude: Prohibited](https://img.shields.io/badge/Anthropic_Claude-Prohibited-111827.svg)](./CLAUDE.md)
+[![License: ${label}](https://img.shields.io/badge/License-${shieldLabel}-dc2626.svg)](./LICENSE) [![Anthropic Claude: Prohibited](https://img.shields.io/badge/Anthropic_Claude-Prohibited-111827.svg)](./CLAUDE.md)
 ${BADGE_END}`;
   }
 
@@ -1095,7 +1109,8 @@ ${BADGE_END}`;
 export function applyReadmeBadge(
   rootDir: string,
   mode: ProtectionMode,
-  dryRun = false
+  dryRun = false,
+  mitncVersion: MitncVersion = '1.1'
 ): FileChange | null {
   const candidates = ['README.md', 'readme.md', 'README.MD'];
   const found = candidates.find((c) => fs.existsSync(path.join(rootDir, c)));
@@ -1104,7 +1119,7 @@ export function applyReadmeBadge(
   const full = path.join(rootDir, found);
   const prev = fs.readFileSync(full, 'utf8');
   const eol = prev.includes('\r\n') ? '\r\n' : '\n';
-  const badgeBlock = renderReadmeBadgeBlock(mode).replace(/\n/g, eol);
+  const badgeBlock = renderReadmeBadgeBlock(mode, mitncVersion).replace(/\n/g, eol);
 
   const badgeRegex = new RegExp(
     `${escapeRegExp(BADGE_START)}[\\s\\S]*?${escapeRegExp(BADGE_END)}`,
@@ -1147,7 +1162,7 @@ export function applyReadmeBadge(
   return {
     relativePath: found,
     action: 'updated',
-    summary: `Added No-Claude${mode === 'strict' ? ' + MITNC-1.0' : ''} shield badge to ${found}`,
+    summary: `Added No-Claude${mode === 'strict' ? ` + MITNC-${mitncVersion}` : ''} shield badge to ${found}`,
   };
 }
 

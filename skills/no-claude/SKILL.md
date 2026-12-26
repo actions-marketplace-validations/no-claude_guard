@@ -48,6 +48,13 @@ Always pass `--json` when invoking `npx no-anthropic` programmatically so respon
    npx -y no-anthropic check-pr --block-mcp --json
    ```
 
+6. **Safe Git History Scrubbing**
+   ```bash
+   npx -y no-anthropic scrub-history --dry-run --json
+   npx -y no-anthropic scrub-history --json
+   ```
+   Refuses shallow clones and dirty worktrees, preserves clean pre-taint commit SHAs & GPG signatures, backs up every ref to `refs/no-claude-backup/`, and outputs rollback + `--force-with-lease` push commands.
+
 ## Deterministic Exit Codes
 - `0`: Success / policy check passed.
 - `1`: Policy failure (`check-pr` found Claude attribution) or runtime error.
@@ -67,4 +74,4 @@ Register the built-in stdio MCP server in any MCP-capable agent (Cursor, Windsur
 }
 ```
 
-Exposed MCP tools: `no_claude_status`, `no_claude_audit`, `no_claude_toggle`, `no_claude_check_pr`, `no_claude_sync_ips`, `no_claude_revert`.
+Exposed MCP tools: `no_claude_status`, `no_claude_audit`, `no_claude_toggle`, `no_claude_check_pr`, `no_claude_scrub_history`, `no_claude_sync_ips`, `no_claude_revert`.

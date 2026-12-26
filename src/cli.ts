@@ -5,6 +5,7 @@ import {
   CiGuardMode,
   CrawlerScope,
   IpBlockFormat,
+  MitncVersion,
   ProtectionMode,
   RepoAuditReport,
 } from './types.js';
@@ -25,6 +26,7 @@ import {
   resolveGithubToken,
 } from './batch.js';
 import { fetchAnthropicBotIps, formatIpBlockRules } from './ips.js';
+import { ScrubSafetyError, scrubHistory } from './scrub.js';
 import { startMcpStdioServer } from './mcp.js';
 import {
   c,
@@ -35,7 +37,7 @@ import {
   promptSelect,
 } from './tui.js';
 
-const VERSION = '1.1.0';
+const VERSION = '1.2.0';
 
 interface ParsedArgs {
   command: string;
@@ -122,6 +124,7 @@ function parseArgs(argv: string[]): ParsedArgs {
     'revert',
     'undo',
     'check-pr',
+    'scrub-history',
     'batch',
     'sync-ips',
     'mcp',
@@ -169,10 +172,13 @@ function printHelp(): void {
     `    ${c.cyan('sync-ips')}    Fetch Anthropic's live crawler IP CIDRs -> Nginx/Cloudflare/Caddy/iptables`
   );
   console.log(
-    `    ${c.cyan('check-pr')}    Scan git commits, PR metadata, & MCP configs for Claude attribution`
+    `    ${c.cyan('check-pr')}       Scan git commits, PR metadata, & MCP configs for Claude attribution`
   );
   console.log(
-    `    ${c.cyan('mcp')}         Start zero-dependency stdio MCP server for Cursor/Codex/Gemini/Antigravity/Cline`
+    `    ${c.cyan('scrub-history')}  Safely strip Claude trailers from git history (refuses shallow clones, backs up refs)`
+  );
+  console.log(
+    `    ${c.cyan('mcp')}            Start zero-dependency stdio MCP server for Cursor/Codex/Gemini/Antigravity/Cline`
   );
   console.log(
     `    ${c.cyan('revert')}      Alias for off (--purge removes saved .no-claude/state.json)`
@@ -183,7 +189,10 @@ function printHelp(): void {
     `    ${c.yellow('--mode <soft|strict>')}     ${c.bold('soft')}: keep OSI open-source license, block crawlers & Claude Code`
   );
   console.log(
-    `                             ${c.bold('strict')}: snapshot & switch LICENSE, workspaces, & HF cards to MITNC-1.0`
+    `                             ${c.bold('strict')}: snapshot & switch LICENSE, workspaces, & HF cards to MITNC-1.1 (or 1.0)`
+  );
+  console.log(
+    `    ${c.yellow('--license-version <1.1|1.0>')}  Choose MITNC-1.1 (default: No Capture) or MITNC-1.0 (frozen)`
   );
   console.log(
     `    ${c.yellow('--author "<name>"')}        Copyright holder for MITNC-1.0 (auto-detected by default)`
@@ -236,7 +245,7 @@ function printAuditSummary(audit: RepoAuditReport): void {
 
   const licLabel = audit.license.detectedLicenseId
     ? audit.license.isAlreadyMitnc
-      ? c.red('MITNC-1.0 (Source-Available)')
+      ? c.red(`MITNC-${audit.license.mitncVersion || '1.1'} (Source-Available)`)
       : audit.license.isGplFamily
         ? c.yellow(`${audit.license.detectedLicenseId} (Copyleft / GPL-family)`)
         : c.green(`${audit.license.detectedLicenseId}`)
@@ -346,9 +355,9 @@ function printStatusChecklist(rootDir: string, audit: RepoAuditReport): void {
   );
   row(
     L.mitncLicense,
-    'MITNC-1.0 License (Strict Mode)',
+    'MITNC License (Strict Mode)',
     audit.license.isAlreadyMitnc
-      ? 'Active (Source-Available)'
+      ? `Active (MITNC-${audit.license.mitncVersion || '1.1'}, Source-Available)`
       : `Inactive (Current license preserved: ${audit.license.detectedLicenseId || 'none'})`
   );
   console.log('');
@@ -371,8 +380,19 @@ async function runSwitchCommand(
     modeOverride = flags.mode;
   }
 
+  let mitncVersionOverride: MitncVersion | undefined;
+  if (typeof flags['license-version'] === 'string') {
+    if (flags['license-version'] !== '1.1' && flags['license-version'] !== '1.0') {
+      throw new Error(
+        `Invalid --license-version "${flags['license-version']}". Expected "1.1" or "1.0".`
+      );
+    }
+    mitncVersionOverride = flags['license-version'];
+  }
+
   const res = switchShield(rootDir, action, {
     mode: modeOverride,
+    mitncVersion: mitncVersionOverride,
     author: typeof flags.author === 'string' ? flags.author : undefined,
     year: typeof flags.year === 'string' ? flags.year : undefined,
     crawlerScope:
@@ -466,6 +486,12 @@ async function runInitCommand(flags: Record<string, string | boolean>): Promise<
   }
 
   let mode: ProtectionMode = audit.config?.mode || 'soft';
+  let mitncVersion: MitncVersion =
+    flags['license-version'] === '1.0'
+      ? '1.0'
+      : flags['license-version'] === '1.1'
+        ? '1.1'
+        : audit.config?.mitncVersion || '1.1';
   let author =
     typeof flags.author === 'string'
       ? flags.author
@@ -575,7 +601,24 @@ async function runInitCommand(flags: Record<string, string | boolean>): Promise<
 
       if (mode === 'strict') {
         console.log('');
-        author = await promptInput('Copyright holder name for MITNC-1.0', author);
+        if (!flags['license-version']) {
+          mitncVersion = await promptSelect<MitncVersion>(
+            'Select MITNC license version:',
+            [
+              {
+                value: '1.1',
+                label: 'MITNC-1.1 — MIT + No Capture (Recommended, conduct-based + cloud intermediaries §2(d))',
+                hint: 'Excludes any lab engaging in Asymmetric Research Restriction or VIP Gating; 30-day cure exit ramp.',
+              },
+              {
+                value: '1.0',
+                label: 'MITNC-1.0 — MIT + NO CLAUDE (Frozen v1.0, names Anthropic directly)',
+              },
+            ],
+            0
+          );
+        }
+        author = await promptInput(`Copyright holder name for MITNC-${mitncVersion}`, author);
         year = await promptInput('Copyright year(s)', year);
       }
     }
@@ -628,6 +671,7 @@ async function runInitCommand(flags: Record<string, string | boolean>): Promise<
   const result = applyShield({
     rootDir,
     mode,
+    mitncVersion,
     author,
     year,
     crawlerScope,
@@ -827,6 +871,87 @@ async function runCheckPrCommand(flags: Record<string, string | boolean>): Promi
   }
 }
 
+async function runScrubHistoryCommand(
+  flags: Record<string, string | boolean>
+): Promise<void> {
+  const rootDir = path.resolve(
+    typeof flags.dir === 'string' ? flags.dir : process.cwd()
+  );
+  const dryRun = Boolean(flags['dry-run']);
+
+  const res = scrubHistory({
+    rootDir,
+    dryRun,
+    replacementName: typeof flags.name === 'string' ? flags.name : undefined,
+    replacementEmail: typeof flags.email === 'string' ? flags.email : undefined,
+  });
+
+  if (flags.json) {
+    console.log(JSON.stringify(res, null, 2));
+    return;
+  }
+
+  printBanner(VERSION);
+  if (res.taintedCommits.length === 0) {
+    console.log(
+      `  ${c.green('✔')} Scanned ${res.totalCommitsScanned} commit(s) on ${c.bold(
+        res.branch
+      )}: no Claude/Anthropic trailers or identities found.`
+    );
+    console.log('');
+    return;
+  }
+
+  console.log(
+    `  ${dryRun ? c.yellow('DRY RUN SCRUB PREVIEW') : c.green('HISTORY SCRUBBED')} — Branch: ${c.bold(
+      res.branch
+    )}`
+  );
+  console.log(
+    `    • Commits scanned:              ${res.totalCommitsScanned}`
+  );
+  console.log(
+    `    • Pre-taint commits preserved:  ${c.green(
+      String(res.untouchedCommitsPreserved)
+    )} ${c.dim('(original SHAs & GPG signatures untouched)')}`
+  );
+  console.log(
+    `    • Tainted commits scrubbed:     ${c.yellow(String(res.taintedCommits.length))}`
+  );
+  console.log(
+    `    • Descendant clean re-parented: ${res.reparentedCleanCommits}`
+  );
+  if (res.backupNamespace) {
+    console.log(
+      `    • Backup refs saved:            ${c.cyan(
+        `${res.backedUpRefsCount} ref(s) under ${res.backupNamespace}`
+      )}`
+    );
+  }
+  console.log('');
+
+  for (const item of res.taintedCommits) {
+    console.log(
+      `    • ${c.dim(item.oldSha.slice(0, 7))}${
+        item.newSha ? ` -> ${c.green(item.newSha.slice(0, 7))}` : ''
+      } "${item.subject}" ${c.dim(`(${item.reason})`)}`
+    );
+  }
+
+  if (res.rollbackCommand || res.recommendedPushCommand) {
+    console.log('');
+    if (res.rollbackCommand) {
+      console.log(`  ${c.bold('Rollback:')}   ${c.dim(res.rollbackCommand)}`);
+    }
+    if (res.recommendedPushCommand) {
+      console.log(
+        `  ${c.bold('Safe push:')}  ${c.cyan(res.recommendedPushCommand)}`
+      );
+    }
+  }
+  console.log('');
+}
+
 async function runSyncIpsCommand(flags: Record<string, string | boolean>): Promise<void> {
   const allowed: IpBlockFormat[] = [
     'nginx',
@@ -980,6 +1105,8 @@ async function runBatchCommand(flags: Record<string, string | boolean>): Promise
     );
     const outcome = await processSingleRepoBatch(repo, token, {
       mode,
+      mitncVersion:
+        flags['license-version'] === '1.0' ? '1.0' : '1.1',
       crawlerScope:
         flags.crawlers === 'training-only' ? 'training-only' : 'all',
       ciGuard:
@@ -1069,6 +1196,9 @@ async function main(): Promise<void> {
     case 'check-pr':
       await runCheckPrCommand(flags);
       break;
+    case 'scrub-history':
+      await runScrubHistoryCommand(flags);
+      break;
     case 'sync-ips':
       await runSyncIpsCommand(flags);
       break;
@@ -1083,6 +1213,19 @@ async function main(): Promise<void> {
 
 main().catch((err) => {
   const wantsJson = process.argv.includes('--json');
+
+  if (err instanceof ScrubSafetyError) {
+    if (wantsJson) {
+      console.error(
+        JSON.stringify({ error: err.name, message: err.message, exitCode: 2 }, null, 2)
+      );
+    } else {
+      console.error(`\n  ${c.red('✖ Scrub History Safety Check Failed')}`);
+      console.error(`    ${c.yellow(err.message)}\n`);
+    }
+    process.exitCode = 2;
+    return;
+  }
 
   if (err instanceof RelicenseSafetyError) {
     if (wantsJson) {

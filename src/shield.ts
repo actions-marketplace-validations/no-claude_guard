@@ -7,6 +7,7 @@ import {
   CheckPrResult,
   CommitCheckIssue,
   FileChange,
+  MitncVersion,
   ProtectionMode,
 } from './types.js';
 import { auditRepository, loadProjectConfig } from './audit.js';
@@ -87,10 +88,14 @@ export function applyShield(options: ExtendedApplyOptions): ApplyResult {
   const warnings: string[] = [];
 
   let modeApplied: ProtectionMode = options.mode;
+  const mitncVersion: MitncVersion = options.mitncVersion ?? rc.mitncVersion ?? '1.1';
   let downgradedFromStrict = false;
   let downgradeReason: string | undefined;
 
-  if (options.mode === 'strict' && !audit.license.isAlreadyMitnc) {
+  if (
+    options.mode === 'strict' &&
+    !(audit.license.isAlreadyMitnc && audit.license.mitncVersion === mitncVersion)
+  ) {
     const highRisks = audit.relicenseRisks.filter((r) => r.severity === 'high');
 
     if (highRisks.length > 0 && !options.forceRelicense) {
@@ -100,7 +105,7 @@ export function applyShield(options: ExtendedApplyOptions): ApplyResult {
         downgradedFromStrict = true;
         downgradeReason = highRisks.map((r) => r.title).join('; ');
         warnings.push(
-          `Auto-downgraded from Strict (MITNC-1.0) to Soft Mode due to: ${downgradeReason}`
+          `Auto-downgraded from Strict (MITNC-${mitncVersion}) to Soft Mode due to: ${downgradeReason}`
         );
       } else {
         throw new RelicenseSafetyError(reasons);
@@ -110,10 +115,10 @@ export function applyShield(options: ExtendedApplyOptions): ApplyResult {
 
   let backup = prevState?.backup ? { ...prevState.backup } : {};
 
-  // 1. Strict Mode: Capture pre-MITNC backup snapshots, write MITNC-1.0 LICENSE & update package manifests
+  // 1. Strict Mode: Capture pre-MITNC backup snapshots, write MITNC LICENSE & update package manifests
   if (modeApplied === 'strict') {
     warnings.push(
-      'Notice: MITNC-1.0 is a Source-Available license (not OSI-approved Open Source) and is incompatible with GPL.'
+      `Notice: MITNC-${mitncVersion} is a Source-Available license (not OSI-approved Open Source) and is incompatible with GPL.`
     );
 
     const holder =
@@ -128,7 +133,11 @@ export function applyShield(options: ExtendedApplyOptions): ApplyResult {
     const licenseRel = audit.license.licenseFilePath || 'LICENSE';
 
     // Dry-run manifest discovery first to know exactly which files will be modified, then snapshot originals!
-    const plannedManifests = updateAllManifestsForMitnc(rootDir, true)
+    const plannedManifests = updateAllManifestsForMitnc(
+      rootDir,
+      true,
+      mitncVersion
+    )
       .filter((c) => c.action !== 'unchanged')
       .map((c) => c.relativePath);
     backup = captureBackupSnapshots(
@@ -140,13 +149,13 @@ export function applyShield(options: ExtendedApplyOptions): ApplyResult {
     const licenseFull = path.join(rootDir, licenseRel);
     const existed = fs.existsSync(licenseFull);
     const prev = existed ? fs.readFileSync(licenseFull, 'utf8') : '';
-    const next = renderMitncLicense(year, holder);
+    const next = renderMitncLicense(year, holder, mitncVersion);
 
     if (existed && prev === next) {
       changes.push({
         relativePath: licenseRel,
         action: 'unchanged',
-        summary: `${licenseRel} already uses MITNC-1.0`,
+        summary: `${licenseRel} already uses MITNC-${mitncVersion}`,
       });
     } else {
       if (!dryRun) {
@@ -155,11 +164,17 @@ export function applyShield(options: ExtendedApplyOptions): ApplyResult {
       changes.push({
         relativePath: licenseRel,
         action: existed ? 'updated' : 'created',
-        summary: `Applied MIT + NO CLAUDE License (MITNC-1.0) for Copyright (c) ${year} ${holder}`,
+        summary: `Applied ${
+          mitncVersion === '1.1' ? 'MIT + No Capture' : 'MIT + NO CLAUDE'
+        } License (MITNC-${mitncVersion}) for Copyright (c) ${year} ${holder}`,
       });
     }
 
-    const manifestChanges = updateAllManifestsForMitnc(rootDir, dryRun);
+    const manifestChanges = updateAllManifestsForMitnc(
+      rootDir,
+      dryRun,
+      mitncVersion
+    );
     changes.push(...manifestChanges);
   }
 
@@ -169,7 +184,7 @@ export function applyShield(options: ExtendedApplyOptions): ApplyResult {
     if ((options.claudeIgnore ?? rc.claudeIgnore) !== false) {
       changes.push(applyClaudeIgnore(rootDir, dryRun));
     }
-    changes.push(applyClaudeMd(rootDir, modeApplied, dryRun));
+    changes.push(applyClaudeMd(rootDir, modeApplied, dryRun, mitncVersion));
   }
 
   // 3. CONTRIBUTING.md policy (updates existing CONTRIBUTING.md automatically, or creates when enabled)
@@ -216,7 +231,12 @@ export function applyShield(options: ExtendedApplyOptions): ApplyResult {
 
   // 7. README Badge (frontmatter-safe)
   if ((options.readmeBadge ?? rc.readmeBadge) !== false) {
-    const badgeChange = applyReadmeBadge(rootDir, modeApplied, dryRun);
+    const badgeChange = applyReadmeBadge(
+      rootDir,
+      modeApplied,
+      dryRun,
+      mitncVersion
+    );
     if (badgeChange) {
       changes.push(badgeChange);
     }
@@ -229,7 +249,10 @@ export function applyShield(options: ExtendedApplyOptions): ApplyResult {
       {
         version: 1,
         enabled: true,
-        options: extractPersistedOptions(options, modeApplied),
+        options: extractPersistedOptions(
+          { ...options, mitncVersion },
+          modeApplied
+        ),
         backup,
         updatedAt: new Date().toISOString(),
       },
@@ -239,6 +262,7 @@ export function applyShield(options: ExtendedApplyOptions): ApplyResult {
 
   return {
     modeApplied,
+    mitncVersionApplied: modeApplied === 'strict' ? mitncVersion : undefined,
     downgradedFromStrict,
     downgradeReason,
     audit,
@@ -353,6 +377,7 @@ export function switchShield(
     const merged: ExtendedApplyOptions = {
       rootDir: resolved,
       mode: overrides.mode ?? saved?.mode ?? 'soft',
+      mitncVersion: overrides.mitncVersion ?? saved?.mitncVersion,
       author: overrides.author ?? saved?.author,
       year: overrides.year ?? saved?.year,
       crawlerScope: overrides.crawlerScope ?? saved?.crawlerScope,

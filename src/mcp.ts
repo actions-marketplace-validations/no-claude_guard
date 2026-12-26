@@ -9,11 +9,18 @@ import {
 } from './shield.js';
 import { readShieldState } from './state.js';
 import { fetchAnthropicBotIps, formatIpBlockRules } from './ips.js';
-import { CiGuardMode, CrawlerScope, IpBlockFormat, ProtectionMode } from './types.js';
+import { scrubHistory } from './scrub.js';
+import {
+  CiGuardMode,
+  CrawlerScope,
+  IpBlockFormat,
+  MitncVersion,
+  ProtectionMode,
+} from './types.js';
 
 const SERVER_INFO = {
   name: 'no-claude',
-  version: '1.1.0',
+  version: '1.2.0',
 };
 
 export interface JsonRpcRequest {
@@ -82,7 +89,12 @@ export const MCP_TOOLS = [
         mode: {
           type: 'string',
           enum: ['soft', 'strict'],
-          description: 'Protection mode when turning ON ("soft" preserves OSI license; "strict" adopts MITNC-1.0).',
+          description: 'Protection mode when turning ON ("soft" preserves OSI license; "strict" adopts MITNC-1.1 / MITNC-1.0).',
+        },
+        mitncVersion: {
+          type: 'string',
+          enum: ['1.1', '1.0'],
+          description: 'MITNC license version for strict mode (default: "1.1" MIT + No Capture; "1.0" frozen MIT + No Claude).',
         },
         author: {
           type: 'string',
@@ -167,6 +179,29 @@ export const MCP_TOOLS = [
       },
     },
   },
+  {
+    name: 'no_claude_scrub_history',
+    description:
+      'Safely scrub Claude/Anthropic trailers and emails from existing Git history. Refuses shallow clones and dirty worktrees, preserves pre-taint commit SHAs & GPG signatures untouched, backs up all refs to refs/no-claude-backup/, and never auto-pushes. Defaults to dryRun: true for safety.',
+    inputSchema: {
+      type: 'object',
+      properties: {
+        dir: { type: 'string', description: 'Repository root directory.' },
+        dryRun: {
+          type: 'boolean',
+          description: 'Preview affected commits without rewriting refs (default: true).',
+        },
+        replacementName: {
+          type: 'string',
+          description: 'Replacement author/committer name if a commit authored by noreply@anthropic.com is found.',
+        },
+        replacementEmail: {
+          type: 'string',
+          description: 'Replacement email if a commit authored by noreply@anthropic.com is found.',
+        },
+      },
+    },
+  },
 ];
 
 async function executeToolCall(
@@ -198,6 +233,7 @@ async function executeToolCall(
       }
       return switchShield(dir, action, {
         mode: args.mode as ProtectionMode | undefined,
+        mitncVersion: args.mitncVersion as MitncVersion | undefined,
         author: typeof args.author === 'string' ? args.author : undefined,
         year: typeof args.year === 'string' ? args.year : undefined,
         crawlerScope: args.crawlerScope as CrawlerScope | undefined,
@@ -240,6 +276,16 @@ async function executeToolCall(
         dryRun: Boolean(args.dryRun),
         restoreBackup: true,
         purgeState: Boolean(args.purgeState),
+      });
+
+    case 'no_claude_scrub_history':
+      return scrubHistory({
+        rootDir: dir,
+        dryRun: args.dryRun !== false,
+        replacementName:
+          typeof args.replacementName === 'string' ? args.replacementName : undefined,
+        replacementEmail:
+          typeof args.replacementEmail === 'string' ? args.replacementEmail : undefined,
       });
 
     default:
