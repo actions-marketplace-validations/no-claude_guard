@@ -5,6 +5,7 @@ import {
   CiGuardMode,
   CrawlerScope,
   FileChange,
+  MitncVersion,
   ProtectionMode,
 } from './types.js';
 
@@ -15,6 +16,7 @@ export interface FileSnapshot {
 
 export interface PersistedShieldOptions {
   mode: ProtectionMode;
+  mitncVersion?: MitncVersion;
   author?: string;
   year?: string;
   crawlerScope?: CrawlerScope;
@@ -153,6 +155,7 @@ export function extractPersistedOptions(
 ): PersistedShieldOptions {
   return {
     mode: appliedMode,
+    mitncVersion: opts.mitncVersion,
     author: opts.author,
     year: opts.year,
     crawlerScope: opts.crawlerScope,

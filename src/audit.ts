@@ -144,6 +144,7 @@ export function detectEcosystems(rootDir: string): DetectedEcosystem[] {
   if (exists('pyproject.toml') || exists('setup.py')) ecosystems.push('python');
   if (exists('composer.json')) ecosystems.push('composer');
   if (exists('go.mod')) ecosystems.push('go');
+  if (exists('Dockerfile')) ecosystems.push('docker');
 
   try {
     const entries = fs.readdirSync(rootDir);
@@ -386,7 +387,9 @@ function extractManifestFallbackMeta(rootDir: string): {
           const fm = fmMatch[1];
           const licName = fm.match(/^\s*license_name\s*:\s*["']?([^"'\r\n]+)["']?/m);
           const lic = fm.match(/^\s*license\s*:\s*["']?([^"'\r\n]+)["']?/m);
-          if (licName && /mitnc/i.test(licName[1])) {
+          if (licName && /mitnc-1\.1/i.test(licName[1])) {
+            licenseId = 'LicenseRef-MITNC-1.1';
+          } else if (licName && /mitnc/i.test(licName[1])) {
             licenseId = 'LicenseRef-MITNC-1.0';
           } else if (lic) {
             licenseId = lic[1].trim();
@@ -425,6 +428,7 @@ export function auditLicense(rootDir: string): LicenseAudit {
       isGplFamily: identified.isGplFamily,
       isOsiApproved: identified.isOsiApproved,
       isAlreadyMitnc: identified.isAlreadyMitnc,
+      mitncVersion: identified.mitncVersion,
       detectedCopyrightHolder:
         copyright.holder || manifestMeta.author || gitAuthor,
       detectedCopyrightYear: copyright.year || String(new Date().getFullYear()),
@@ -434,6 +438,13 @@ export function auditLicense(rootDir: string): LicenseAudit {
   const fallbackId = manifestMeta.licenseId;
   const isGpl = fallbackId ? /GPL/i.test(fallbackId) : false;
   const isMitnc = fallbackId ? /MITNC/i.test(fallbackId) : false;
+  const mitncVersion = fallbackId
+    ? /MITNC-1\.1/i.test(fallbackId)
+      ? '1.1'
+      : /MITNC-1\.0/i.test(fallbackId)
+        ? '1.0'
+        : null
+    : null;
   const isOsi = fallbackId
     ? /^(MIT|Apache-2\.0|BSD-[23]-Clause|ISC|MPL-2\.0|U?GPL.*|Unlicense)$/i.test(
         fallbackId
@@ -446,6 +457,7 @@ export function auditLicense(rootDir: string): LicenseAudit {
     isGplFamily: isGpl,
     isOsiApproved: isOsi,
     isAlreadyMitnc: isMitnc,
+    mitncVersion,
     detectedCopyrightHolder: manifestMeta.author || gitAuthor,
     detectedCopyrightYear: String(new Date().getFullYear()),
   };
@@ -508,7 +520,8 @@ export function detectActiveLayers(
     readmeCandidates.map(readSafe).find((s) => s.length > 0) || '';
   const readmeBadge =
     readmeRaw.includes('no-claude-badge:start') ||
-    readmeRaw.includes('License-MITNC--1.0');
+    readmeRaw.includes('License-MITNC--1.0') ||
+    readmeRaw.includes('License-MITNC--1.1');
 
   const customConfig = exists('.no-clauderc.json');
 

@@ -8,7 +8,7 @@
 [![GitHub Marketplace](https://img.shields.io/badge/Marketplace-no--claude%2Fguard%40v1-2563eb.svg)](https://github.com/marketplace/actions/no-claude-repository-guard)
 [![License: MIT](https://img.shields.io/badge/Tool_License-MIT-334155.svg)](./LICENSE)
 
-**One-command, zero-dependency CLI, Shell script, Web generator & GitHub Action to opt your open-source projects, monorepos, docs sites, and Hugging Face cards out of Anthropic crawlers & Claude Code — with built-in OSI/GPL & multi-contributor legal guardrails.**
+**One-command, zero-dependency CLI, Shell script, Web generator & GitHub Action to opt your open-source projects, monorepos, docs sites, and Hugging Face cards out of Anthropic crawlers & Claude Code — with `MITNC-1.1` / `MITNC-1.0` support, safe git history scrubbing, and built-in OSI/GPL & multi-contributor legal guardrails.**
 
 ![npx no-anthropic CLI demo](https://raw.githubusercontent.com/no-claude/guard/main/assets/terminal-demo.svg)
 
@@ -30,9 +30,14 @@ Manually pasting a `LICENSE` file leaves two major gaps:
 npx no-anthropic
 
 # One-Click Switch: Turn ON, Turn OFF (restores original LICENSE/manifests!), or TOGGLE
-npx no-anthropic on --mode soft         # or --mode strict --author "Your Name"
+npx no-anthropic on --mode soft         # or --mode strict --author "Your Name" (MITNC-1.1 default, or --license-version 1.0)
 npx no-anthropic off                    # cleanly strips blocks & restores snapshotted MIT/Apache LICENSE!
 npx no-anthropic toggle                 # flips ON <-> OFF reusing your remembered options
+
+# Safe Git History Scrubbing (dry-run by default; pass --apply to rewrite)
+npx no-anthropic scrub-history                       # preview commits, refs, & dropped GPG sigs
+npx no-anthropic scrub-history --apply --all-refs    # atomic rewrite across all branches & tags
+npx no-anthropic scrub-history --email bot@example.com --trailer "^Co-Authored-By: Bot" --as "Your Name <you@example.com>" --apply
 
 # Network-Layer IP Blocking: Fetch live CIDRs from https://claude.com/crawling/bots.json
 npx no-anthropic sync-ips --format nginx        # or: cloudflare | caddy | apache | iptables | json
@@ -54,7 +59,7 @@ Block Anthropic Claude while empowering **Cursor, Windsurf, Antigravity, Codex, 
   }
 }
 ```
-- **6 Built-in MCP Tools:** `no_claude_status`, `no_claude_audit`, `no_claude_toggle`, `no_claude_check_pr`, `no_claude_sync_ips`, `no_claude_revert`
+- **7 Built-in MCP Tools:** `no_claude_status`, `no_claude_audit`, `no_claude_toggle`, `no_claude_check_pr`, `no_claude_scrub_history`, `no_claude_sync_ips`, `no_claude_revert`
 - **Bundled Agent Skill:** [`skills/no-claude/SKILL.md`](./skills/no-claude/SKILL.md)
 - **Machine-Readable CLI:** Every command supports `--json` with deterministic exit codes (`0` OK, `1` policy failed, `2` CLA/GPL legal guard).
 
@@ -73,7 +78,7 @@ Open [`docs/index.html`](./docs/index.html) (or deploy via GitHub Pages) to gene
 
 | Feature / Property | **Soft Mode** (`--mode soft`) | **Strict Mode** (`--mode strict`) |
 | :--- | :--- | :--- |
-| **Existing License (`MIT`, `Apache-2.0`, `GPL`)** | **Preserved 100% untouched** | Replaced with **`MITNC-1.0`** (`MIT + NO CLAUDE`) |
+| **Existing License (`MIT`, `Apache-2.0`, `GPL`)** | **Preserved 100% untouched** | Replaced with **`MITNC-1.1`** (No Capture) or frozen **`MITNC-1.0`** |
 | **OSI Open-Source & GPL Compatibility** | **Yes** (100% OSI & enterprise safe) | **No** (`Source-Available`; incompatible with GPL) |
 | **Safe for Multi-Contributor Repos (No CLA)** | **Yes** | Blocked by pre-flight audit unless `--force-relicense` |
 | **Claude Code Hard Block (`.claude/settings.json` + `.claudeignore` + `CLAUDE.md`)** | Yes (`permissions.deny` + cross-platform `exit 2` hooks) | Yes |
@@ -100,10 +105,18 @@ Before touching `LICENSE` in `strict` mode, `no-anthropic` inspects `git shortlo
 ### 3. Polyglot Monorepo & Hugging Face Card Support
 - **Node/pnpm Workspaces**: Updates root `package.json` + all `workspaces` / `pnpm-workspace.yaml` subpackages to `"license": "SEE LICENSE IN LICENSE"`.
 - **Rust Cargo Workspaces**: Replaces `license` with `license-file = "LICENSE"` in `[package]` / `[workspace.package]` AND automatically updates member crates from `license.workspace = true` to `license-file.workspace = true` so Cargo never errors.
-- **Python (`pyproject.toml`, PEP 639)**: Sets `license = "LicenseRef-MITNC-1.0"` and `license-files = ["LICENSE"]`.
-- **Hugging Face Model & Dataset Cards**: Updates `README.md` YAML frontmatter (`license: other`, `license_name: mitnc-1.0`, `license_link: LICENSE`) while placing Markdown badges strictly **after** closing `---` so YAML frontmatter is never corrupted.
+- **Python (`pyproject.toml`, PEP 639)**: Sets `license = "LicenseRef-MITNC-1.1"` (or `1.0`) and `license-files = ["LICENSE"]`.
+- **Hugging Face Model & Dataset Cards**: Updates `README.md` YAML frontmatter (`license: other`, `license_name: mitnc-1.1`, `license_link: LICENSE`) while placing Markdown badges strictly **after** closing `---` so YAML frontmatter is never corrupted.
+- **OCI / Docker (`Dockerfile`)**: Updates existing `LABEL org.opencontainers.image.licenses` to `"LicenseRef-MITNC-1.1"` when present.
 
-### 4. Real Network-Layer IP Blocking (`npx no-anthropic sync-ips`)
+### 4. Safe Git History Scrubbing (`npx no-anthropic scrub-history`)
+When Claude attribution trailers (`Co-Authored-By: Claude`, `noreply@anthropic.com`, `Generated with Claude Code`) — or any custom `--email`, `--name`, or `--trailer` regex — are already committed to history (safety design inspired in part by [@ajowens001](https://github.com/ajowens001)'s `git-strip-identity`):
+- **Dry-run by default (`--apply` required):** Running `npx no-anthropic scrub-history` previews every affected commit, ref, and dropped GPG/SSH signature without mutating anything until you pass `--apply`.
+- **Refuses shallow clones, dirty worktrees & colliding identities:** Checks `git rev-parse --is-shallow-repository`, requires a clean worktree on `--apply`, and rejects replacement identities (`--as "Name <email>"`) that match the identity being removed.
+- **Preserves untouched ancestor commits & verifies tree hashes:** Every clean commit prior to the earliest tainted commit keeps its exact original SHA and GPG signature; every rewritten commit is verified to keep the exact same `^{tree}` hash (`0` file changes).
+- **Atomic multi-ref & annotated-tag rewrites (`--all-refs`):** Backs up all branches and tags under `refs/no-claude-backup/<timestamp>/...`, applies all changed refs in a single atomic `git update-ref --stdin` transaction (re-writing annotated tags and reporting dropped PGP/SSH signatures), never auto-pushes, and prints exact rollback and `git push --atomic --force-with-lease` commands.
+
+### 5. Real Network-Layer IP Blocking (`npx no-anthropic sync-ips`)
 Anthropic publishes its official crawler IP ranges at `https://claude.com/crawling/bots.json`. Sync live CIDRs directly into production configs:
 
 ```bash
@@ -113,7 +126,7 @@ npx no-anthropic sync-ips --format caddy
 npx no-anthropic sync-ips --format iptables
 ```
 
-### 5. Reusable GitHub Marketplace Action & `.no-clauderc.json`
+### 6. Reusable GitHub Marketplace Action & `.no-clauderc.json`
 Drop directly into any workflow via [GitHub Marketplace](https://github.com/marketplace/actions/no-claude-repository-guard):
 
 ```yaml
@@ -149,8 +162,8 @@ Optional **`.no-clauderc.json`** in your repo root lets you configure custom reg
 ## Honest Technical & Legal Boundaries
 
 1. **Client-Side Configs Are Locks for Honest Users:** `.claude/settings.json`, `.claudeignore`, and `CLAUDE.md` stop default Claude Code sessions and accidental contributor use, but anyone cloning a public repo locally can delete `.claude/`.
-2. **Hard Network Enforcement Requires Edge/IP Rules:** `robots.txt` relies on crawler compliance. For self-hosted sites/docs, pair `robots.txt` with `npx no-anthropic sync-ips` (IP-level HTTP `403` / firewall `DROP`).
-3. **OSI Open-Source Definition:** `MITNC-1.0` excludes a specific company, making it **Source-Available** rather than OSI Open Source. That is why **`no-claude/guard` itself is MIT-licensed** (dogfooding **Soft Mode**) and why **Soft Mode** is recommended for collaborative libraries.
+2. **Declared Crawlers Only — Not Third-Party Cloud Platforms:** `robots.txt` and `npx no-anthropic sync-ips` (`claude.com/crawling/bots.json`) only block crawlers Anthropic publicly declares and operates directly. Technical crawler blocks **do not** stop Claude when invoked inside third-party cloud platforms or wrappers (such as AWS Bedrock or Google Cloud Vertex AI, where Anthropic has stated prompts to covered models may be retained for 30 days for safety review across platforms). **`MITNC-1.1` §2(a)(B) & §2(d)** address third-party cloud intermediaries and prompt retention at the legal layer.
+3. **OSI Open-Source Definition:** `MITNC-1.1` and `MITNC-1.0` restrict excluded parties, making them **Source-Available** rather than OSI Open Source (incompatible with GPL/AGPL). That is why **`no-claude/guard` itself is MIT-licensed** (dogfooding **Soft Mode**) and why **Soft Mode** is recommended for collaborative libraries.
 
 ---
 

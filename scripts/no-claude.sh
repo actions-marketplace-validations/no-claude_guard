@@ -6,6 +6,7 @@
 set -eu
 
 MODE="soft"
+MITNC_VERSION="1.1"
 AUTHOR=""
 YEAR="$(date +%Y 2>/dev/null || echo 2026)"
 FORCE_RELICENSE="0"
@@ -14,6 +15,10 @@ while [ "$#" -gt 0 ]; do
   case "$1" in
     --mode)
       MODE="$2"
+      shift 2
+      ;;
+    --license-version)
+      MITNC_VERSION="$2"
       shift 2
       ;;
     --author)
@@ -58,17 +63,22 @@ if [ "$MODE" = "strict" ] && [ "$FORCE_RELICENSE" = "0" ]; then
   fi
 fi
 
-# 2. Strict mode: download official MITNC-1.0 LICENSE safely
+# 2. Strict mode: download official MITNC-1.1 (or frozen MITNC-1.0) LICENSE safely
 if [ "$MODE" = "strict" ]; then
   if [ -z "$AUTHOR" ]; then
     AUTHOR="$(git config user.name 2>/dev/null || echo "The Project Contributors")"
   fi
   TMP_LIC="$(mktemp)"
-  curl -fsSL https://raw.githubusercontent.com/the-shop/mitnc/main/LICENSE -o "$TMP_LIC"
+  if [ "$MITNC_VERSION" = "1.0" ]; then
+    LIC_URL="https://raw.githubusercontent.com/the-shop/mitnc/v1.1/versions/MITNC-1.0/LICENSE"
+  else
+    LIC_URL="https://raw.githubusercontent.com/the-shop/mitnc/v1.1/LICENSE"
+  fi
+  curl -fsSL "$LIC_URL" -o "$TMP_LIC"
   SAFE_AUTHOR="$(printf '%s' "$AUTHOR" | sed 's/[&/\]/\\&/g')"
   sed "s/Copyright (c) 2026 The Shop/Copyright (c) ${YEAR} ${SAFE_AUTHOR}/" "$TMP_LIC" > LICENSE
   rm -f "$TMP_LIC"
-  echo "  + LICENSE (MITNC-1.0 for Copyright (c) $YEAR $AUTHOR)"
+  echo "  + LICENSE (MITNC-${MITNC_VERSION} for Copyright (c) $YEAR $AUTHOR)"
 fi
 
 # 3. Claude Code Hard Block (.claude/settings.json + .claudeignore + CLAUDE.md)

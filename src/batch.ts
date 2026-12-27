@@ -2,7 +2,7 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { execFileSync } from 'node:child_process';
-import { CiGuardMode, CrawlerScope, ProtectionMode } from './types.js';
+import { CiGuardMode, CrawlerScope, MitncVersion, ProtectionMode } from './types.js';
 import { applyShield } from './shield.js';
 
 export interface GithubRepoSummary {
@@ -27,6 +27,7 @@ export interface BatchOptions {
   includeForks?: boolean;
   includePrivate?: boolean;
   mode: ProtectionMode;
+  mitncVersion?: MitncVersion;
   crawlerScope?: CrawlerScope;
   ciGuard?: CiGuardMode;
   edgeSnippets?: boolean;
@@ -196,17 +197,21 @@ function gitWithToken(
 export function buildBatchPrBody(params: {
   modeRequested: ProtectionMode;
   modeApplied: ProtectionMode;
+  mitncVersion?: MitncVersion;
   downgraded: boolean;
   downgradeReason?: string;
   changedFiles: { relativePath: string; action: string; summary: string }[];
 }): string {
   const lines: string[] = [];
+  const ver = params.mitncVersion || '1.1';
   lines.push('## No-Claude Repository Shield');
   lines.push('');
 
   if (params.modeApplied === 'strict') {
     lines.push(
-      'This PR adopts the **MIT + NO CLAUDE License (`MITNC-1.0`)** alongside technical safeguards blocking Anthropic crawlers and Claude Code agents.'
+      `This PR adopts the **${
+        ver === '1.1' ? 'MIT + No Capture License' : 'MIT + NO CLAUDE License'
+      } (\`MITNC-${ver}\`)** alongside technical safeguards blocking Anthropic crawlers and Claude Code agents.`
     );
   } else {
     lines.push(
@@ -239,7 +244,7 @@ export function buildBatchPrBody(params: {
   );
   if (params.modeApplied === 'strict') {
     lines.push(
-      '- **License Note:** `MITNC-1.0` (`LicenseRef-MITNC-1.0`) is a Source-Available license granting MIT terms to everyone except Anthropic, PBC and its affiliates. Note that entity-specific exclusions are not OSI-approved and are incompatible with GPL.'
+      `- **License Note:** \`MITNC-${ver}\` (\`LicenseRef-MITNC-${ver}\`) is a Source-Available license (not OSI-approved and incompatible with GPL).`
     );
   }
 
@@ -336,6 +341,7 @@ export async function processSingleRepoBatch(
     const result = applyShield({
       rootDir: workDir,
       mode: options.mode,
+      mitncVersion: options.mitncVersion,
       author: options.author,
       year: options.year,
       crawlerScope: options.crawlerScope || 'all',
@@ -394,7 +400,7 @@ export async function processSingleRepoBatch(
     execFileSync('git', ['add', '-A'], { cwd: workDir, stdio: 'ignore' });
     const commitTitle =
       result.modeApplied === 'strict'
-        ? 'chore: adopt MITNC-1.0 license and no-claude shield'
+        ? `chore: adopt MITNC-${result.mitncVersionApplied || '1.1'} license and no-claude shield`
         : 'chore: add no-claude crawler and agent shield';
     execFileSync('git', ['commit', '-m', commitTitle], {
       cwd: workDir,
@@ -411,6 +417,7 @@ export async function processSingleRepoBatch(
     const prBody = buildBatchPrBody({
       modeRequested: options.mode,
       modeApplied: result.modeApplied,
+      mitncVersion: result.mitncVersionApplied,
       downgraded: result.downgradedFromStrict,
       downgradeReason: result.downgradeReason,
       changedFiles: activeChanges,

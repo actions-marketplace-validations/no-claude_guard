@@ -1,6 +1,6 @@
 import fs from 'node:fs';
 import path from 'node:path';
-import { FileChange } from './types.js';
+import { FileChange, MitncVersion } from './types.js';
 import { isHuggingFaceCardReadme } from './audit.js';
 
 function detectIndent(rawJson: string): string | number {
@@ -184,11 +184,12 @@ export function updatePackageJsonForMitnc(
 }
 
 /**
- * Updates composer.json -> "license": "LicenseRef-MITNC-1.0"
+ * Updates composer.json -> "license": "LicenseRef-MITNC-1.1" (or 1.0)
  */
 export function updateComposerJsonForMitnc(
   rootDir: string,
-  dryRun = false
+  dryRun = false,
+  mitncVersion: MitncVersion = '1.1'
 ): FileChange | null {
   const rel = 'composer.json';
   const full = path.join(rootDir, rel);
@@ -202,12 +203,12 @@ export function updateComposerJsonForMitnc(
     return null;
   }
 
-  const targetValue = 'LicenseRef-MITNC-1.0';
+  const targetValue = `LicenseRef-MITNC-${mitncVersion}`;
   if (parsed.license === targetValue) {
     return {
       relativePath: rel,
       action: 'unchanged',
-      summary: 'composer.json license already set to "LicenseRef-MITNC-1.0"',
+      summary: `composer.json license already set to "${targetValue}"`,
     };
   }
 
@@ -223,7 +224,7 @@ export function updateComposerJsonForMitnc(
   return {
     relativePath: rel,
     action: 'updated',
-    summary: 'Set "license": "LicenseRef-MITNC-1.0" in composer.json',
+    summary: `Set "license": "${targetValue}" in composer.json`,
   };
 }
 
@@ -453,17 +454,19 @@ export function updateCargoTomlForMitnc(
 
 /**
  * Surgically updates pyproject.toml (PEP 639):
- * Sets `license = "LicenseRef-MITNC-1.0"` and `license-files = ["LICENSE"]` in [project],
+ * Sets `license = "LicenseRef-MITNC-1.1"` (or 1.0) and `license-files = ["LICENSE"]` in [project],
  * or updates [tool.poetry] if [project] is absent.
  */
 export function updatePyprojectTomlForMitnc(
   rootDir: string,
-  dryRun = false
+  dryRun = false,
+  mitncVersion: MitncVersion = '1.1'
 ): FileChange | null {
   const rel = 'pyproject.toml';
   const full = path.join(rootDir, rel);
   if (!fs.existsSync(full)) return null;
 
+  const spdxRef = `LicenseRef-MITNC-${mitncVersion}`;
   const raw = fs.readFileSync(full, 'utf8');
   const eol = raw.includes('\r\n') ? '\r\n' : '\n';
 
@@ -484,7 +487,7 @@ export function updatePyprojectTomlForMitnc(
       for (const line of lines) {
         if (/^\s*license\s*=/.test(line)) {
           if (!wroteLicense) {
-            result.push('license = "LicenseRef-MITNC-1.0"');
+            result.push(`license = "${spdxRef}"`);
             wroteLicense = true;
           }
           continue;
@@ -505,7 +508,7 @@ export function updatePyprojectTomlForMitnc(
           insertIdx = result.findIndex((l) => /^\s*name\s*=/.test(l));
         }
         const pos = insertIdx !== -1 ? insertIdx + 1 : 0;
-        result.splice(pos, 0, 'license = "LicenseRef-MITNC-1.0"');
+        result.splice(pos, 0, `license = "${spdxRef}"`);
         if (!wroteLicenseFiles) {
           result.splice(pos + 1, 0, 'license-files = ["LICENSE"]');
           wroteLicenseFiles = true;
@@ -524,12 +527,12 @@ export function updatePyprojectTomlForMitnc(
       const result = lines.map((line) => {
         if (/^\s*license\s*=/.test(line)) {
           wroteLicense = true;
-          return 'license = "LicenseRef-MITNC-1.0"';
+          return `license = "${spdxRef}"`;
         }
         return line;
       });
       if (!wroteLicense) {
-        result.unshift('license = "LicenseRef-MITNC-1.0"');
+        result.unshift(`license = "${spdxRef}"`);
       }
       return result.join(eol);
     });
@@ -539,7 +542,7 @@ export function updatePyprojectTomlForMitnc(
     return {
       relativePath: rel,
       action: 'unchanged',
-      summary: 'pyproject.toml already configured for LicenseRef-MITNC-1.0',
+      summary: `pyproject.toml already configured for ${spdxRef}`,
     };
   }
 
@@ -550,20 +553,20 @@ export function updatePyprojectTomlForMitnc(
   return {
     relativePath: rel,
     action: 'updated',
-    summary:
-      'Set PEP 639 license = "LicenseRef-MITNC-1.0" and license-files = ["LICENSE"] in pyproject.toml',
+    summary: `Set PEP 639 license = "${spdxRef}" and license-files = ["LICENSE"] in pyproject.toml`,
   };
 }
 
 /**
  * Surgically updates Hugging Face Model/Dataset Card README.md YAML frontmatter:
  * license: other
- * license_name: mitnc-1.0
+ * license_name: mitnc-1.1 (or mitnc-1.0)
  * license_link: LICENSE
  */
 export function updateHuggingFaceReadmeForMitnc(
   rootDir: string,
-  dryRun = false
+  dryRun = false,
+  mitncVersion: MitncVersion = '1.1'
 ): FileChange | null {
   const rel = 'README.md';
   const full = path.join(rootDir, rel);
@@ -572,6 +575,7 @@ export function updateHuggingFaceReadmeForMitnc(
   const raw = fs.readFileSync(full, 'utf8');
   if (!isHuggingFaceCardReadme(raw)) return null;
 
+  const licName = `mitnc-${mitncVersion}`;
   const eol = raw.includes('\r\n') ? '\r\n' : '\n';
   const match = raw.match(/^---\r?\n([\s\S]*?)\r?\n---/);
   if (!match) return null;
@@ -586,7 +590,7 @@ export function updateHuggingFaceReadmeForMitnc(
   }
 
   filtered.push('license: other');
-  filtered.push('license_name: mitnc-1.0');
+  filtered.push(`license_name: ${licName}`);
   filtered.push('license_link: LICENSE');
 
   const newFrontmatter = `---${eol}${filtered.join(eol)}${eol}---`;
@@ -596,7 +600,7 @@ export function updateHuggingFaceReadmeForMitnc(
     return {
       relativePath: rel,
       action: 'unchanged',
-      summary: 'Hugging Face README.md frontmatter already uses mitnc-1.0',
+      summary: `Hugging Face README.md frontmatter already uses ${licName}`,
     };
   }
 
@@ -607,14 +611,51 @@ export function updateHuggingFaceReadmeForMitnc(
   return {
     relativePath: rel,
     action: 'updated',
-    summary:
-      'Updated Hugging Face Model/Dataset Card YAML frontmatter (license: other, license_name: mitnc-1.0)',
+    summary: `Updated Hugging Face Model/Dataset Card YAML frontmatter (license: other, license_name: ${licName})`,
+  };
+}
+
+/**
+ * Updates existing OCI license LABEL in Dockerfile if present
+ */
+export function updateDockerfileForMitnc(
+  rootDir: string,
+  dryRun = false,
+  mitncVersion: MitncVersion = '1.1'
+): FileChange | null {
+  const rel = 'Dockerfile';
+  const full = path.join(rootDir, rel);
+  if (!fs.existsSync(full)) return null;
+
+  const spdxRef = `LicenseRef-MITNC-${mitncVersion}`;
+  const raw = fs.readFileSync(full, 'utf8');
+  const labelRx = /(org\.opencontainers\.image\.licenses\s*=\s*)(?:"[^"]*"|'[^']*'|\S+)/;
+  if (!labelRx.test(raw)) return null;
+
+  const updated = raw.replace(labelRx, `$1"${spdxRef}"`);
+  if (updated === raw) {
+    return {
+      relativePath: rel,
+      action: 'unchanged',
+      summary: `Dockerfile OCI license label already set to ${spdxRef}`,
+    };
+  }
+
+  if (!dryRun) {
+    fs.writeFileSync(full, updated, 'utf8');
+  }
+
+  return {
+    relativePath: rel,
+    action: 'updated',
+    summary: `Updated OCI org.opencontainers.image.licenses="${spdxRef}" in Dockerfile`,
   };
 }
 
 export function updateAllManifestsForMitnc(
   rootDir: string,
-  dryRun = false
+  dryRun = false,
+  mitncVersion: MitncVersion = '1.1'
 ): FileChange[] {
   const changes: FileChange[] = [];
   changes.push(...updatePackageJsonForMitnc(rootDir, dryRun));
@@ -624,8 +665,9 @@ export function updateAllManifestsForMitnc(
     updatePyprojectTomlForMitnc,
     updateComposerJsonForMitnc,
     updateHuggingFaceReadmeForMitnc,
+    updateDockerfileForMitnc,
   ]) {
-    const res = fn(rootDir, dryRun);
+    const res = fn(rootDir, dryRun, mitncVersion);
     if (res) changes.push(res);
   }
   return changes;

@@ -7,4 +7,5 @@ export * from './state.js';
 export * from './shield.js';
 export * from './batch.js';
 export * from './ips.js';
+export * from './scrub.js';
 export * from './mcp.js';

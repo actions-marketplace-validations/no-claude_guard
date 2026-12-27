@@ -116,8 +116,8 @@ runs:
 
         if (reqMitnc) {
           const lic = fs.existsSync('LICENSE') ? fs.readFileSync('LICENSE', 'utf8') : '';
-          if (!/MITNC-1\.0|MIT \+ NO CLAUDE/i.test(lic)) {
-            findings.push('Expected MITNC-1.0 LICENSE file was modified or removed.');
+          if (!/MITNC-1\.[01]|MIT \+ NO CLAUDE|MIT \+ No Capture/i.test(lic)) {
+            findings.push('Expected MITNC-1.1 / MITNC-1.0 LICENSE file was modified or removed.');
           }
         }
 
