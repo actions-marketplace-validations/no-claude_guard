@@ -20,7 +20,7 @@ import {
 
 const SERVER_INFO = {
   name: 'no-claude',
-  version: '1.2.0',
+  version: '1.2.1',
 };
 
 export interface JsonRpcRequest {
@@ -182,22 +182,41 @@ export const MCP_TOOLS = [
   {
     name: 'no_claude_scrub_history',
     description:
-      'Safely scrub Claude/Anthropic trailers and emails from existing Git history. Refuses shallow clones and dirty worktrees, preserves pre-taint commit SHAs & GPG signatures untouched, backs up all refs to refs/no-claude-backup/, and never auto-pushes. Defaults to dryRun: true for safety.',
+      'Safely scrub Claude/Anthropic (or custom email/name/trailer) attributions from existing Git history. Refuses shallow clones, dirty worktrees, and colliding replacement identities; preserves pre-taint commit SHAs & GPG signatures untouched; verifies tree hashes; reports dropped GPG/SSH signatures; backs up all refs to refs/no-claude-backup/; applies updates in a single atomic git update-ref --stdin transaction; and never auto-pushes. Defaults to dryRun: true for safety.',
     inputSchema: {
       type: 'object',
       properties: {
         dir: { type: 'string', description: 'Repository root directory.' },
         dryRun: {
           type: 'boolean',
-          description: 'Preview affected commits without rewriting refs (default: true).',
+          description: 'Preview affected commits & refs without rewriting refs (default: true).',
+        },
+        allRefs: {
+          type: 'boolean',
+          description: 'Atomically rewrite all local branches and annotated tags (default: current branch only).',
+        },
+        emails: {
+          type: 'array',
+          items: { type: 'string' },
+          description: 'Optional custom emails to strip (defaults to Anthropic/Claude attribution if omitted).',
+        },
+        names: {
+          type: 'array',
+          items: { type: 'string' },
+          description: 'Optional custom author/committer names to strip.',
+        },
+        trailerPatterns: {
+          type: 'array',
+          items: { type: 'string' },
+          description: 'Optional custom regex patterns matching commit message lines/trailers to strip.',
         },
         replacementName: {
           type: 'string',
-          description: 'Replacement author/committer name if a commit authored by noreply@anthropic.com is found.',
+          description: 'Replacement author/committer name if a matched author/committer commit is rewritten.',
         },
         replacementEmail: {
           type: 'string',
-          description: 'Replacement email if a commit authored by noreply@anthropic.com is found.',
+          description: 'Replacement email if a matched author/committer commit is rewritten.',
         },
       },
     },
@@ -282,6 +301,16 @@ async function executeToolCall(
       return scrubHistory({
         rootDir: dir,
         dryRun: args.dryRun !== false,
+        allRefs: Boolean(args.allRefs),
+        emails: Array.isArray(args.emails)
+          ? args.emails.filter((v): v is string => typeof v === 'string')
+          : undefined,
+        names: Array.isArray(args.names)
+          ? args.names.filter((v): v is string => typeof v === 'string')
+          : undefined,
+        trailerPatterns: Array.isArray(args.trailerPatterns)
+          ? args.trailerPatterns.filter((v): v is string => typeof v === 'string')
+          : undefined,
         replacementName:
           typeof args.replacementName === 'string' ? args.replacementName : undefined,
         replacementEmail:

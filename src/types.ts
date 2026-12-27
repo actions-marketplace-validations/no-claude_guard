@@ -159,7 +159,16 @@ export interface CheckPrResult {
 
 export interface ScrubHistoryOptions {
   rootDir: string;
+  /** Preview without mutating refs (CLI defaults to dry-run unless --apply is passed) */
   dryRun?: boolean;
+  /** Rewrite all local branches & tags in a single atomic git update-ref transaction (default: current branch only) */
+  allRefs?: boolean;
+  /** Optional custom emails to strip (defaults to Anthropic/Claude attribution if omitted) */
+  emails?: string[];
+  /** Optional custom author/committer names to strip */
+  names?: string[];
+  /** Optional custom regex patterns matching commit message lines/trailers to remove */
+  trailerPatterns?: string[];
   replacementName?: string;
   replacementEmail?: string;
 }
@@ -169,15 +178,26 @@ export interface ScrubbedCommitInfo {
   newSha: string | null;
   subject: string;
   reason: string;
+  hadSignature: boolean;
+}
+
+export interface RefUpdateSummary {
+  refName: string;
+  oldSha: string;
+  newSha: string | null;
 }
 
 export interface ScrubHistoryResult {
   dryRun: boolean;
   branch: string;
+  allRefs: boolean;
   totalCommitsScanned: number;
   untouchedCommitsPreserved: number;
   taintedCommits: ScrubbedCommitInfo[];
   reparentedCleanCommits: number;
+  droppedSignaturesCount: number;
+  treeIntegrityVerified: boolean;
+  changedRefs: RefUpdateSummary[];
   backupNamespace: string | null;
   backedUpRefsCount: number;
   recommendedPushCommand: string | null;

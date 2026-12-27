@@ -1,6 +1,6 @@
 ---
 name: no-claude
-description: Manage Anthropic/Claude crawler blocks, Claude Code exit-2 hooks, EU TDM opt-outs, MITNC-1.0 relicensing with CLA/GPL safety checks, live official IP blocklists, and one-click on/off/toggle switches via `npx no-anthropic` or its built-in MCP server. Designed for non-Claude AI coding agents (Cursor, Codex, Gemini CLI, Antigravity, Windsurf, Cline, OpenCode, Aider).
+description: Manage Anthropic/Claude crawler blocks, Claude Code exit-2 hooks, EU TDM opt-outs, MITNC-1.1 / MITNC-1.0 relicensing with CLA/GPL safety checks, live official IP blocklists, safe git history scrubbing, and one-click on/off/toggle switches via `npx no-anthropic` or its built-in MCP server. Designed for non-Claude AI coding agents (Cursor, Codex, Gemini CLI, Antigravity, Windsurf, Cline, OpenCode, Aider).
 ---
 
 # `no-claude` Agent Skill (`no-claude/guard` / `npx no-anthropic`)
@@ -23,7 +23,7 @@ Always pass `--json` when invoking `npx no-anthropic` programmatically so respon
    # Turn ON (Soft Mode — preserves MIT/Apache/GPL)
    npx -y no-anthropic on --mode soft --json
 
-   # Turn ON (Strict Mode — snapshots original LICENSE & manifests before applying MITNC-1.0)
+   # Turn ON (Strict Mode — snapshots original LICENSE & manifests before applying MITNC-1.1 / MITNC-1.0)
    npx -y no-anthropic on --mode strict --author "Author Name" --json
 
    # Turn OFF (strips managed blocks AND losslessly restores snapshotted LICENSE & manifests)
@@ -48,12 +48,18 @@ Always pass `--json` when invoking `npx no-anthropic` programmatically so respon
    npx -y no-anthropic check-pr --block-mcp --json
    ```
 
-6. **Safe Git History Scrubbing**
+6. **Safe Git History Scrubbing (Dry-Run by Default)**
    ```bash
-   npx -y no-anthropic scrub-history --dry-run --json
+   # Safe dry-run preview (default — no refs mutated)
    npx -y no-anthropic scrub-history --json
+
+   # Execute rewrite on current branch or atomically across all branches & annotated tags
+   npx -y no-anthropic scrub-history --apply --all-refs --json
+
+   # Custom identity / trailer stripping
+   npx -y no-anthropic scrub-history --email bot@example.com --trailer "^Co-Authored-By: Bot" --as "Author <you@example.com>" --apply --json
    ```
-   Refuses shallow clones and dirty worktrees, preserves clean pre-taint commit SHAs & GPG signatures, backs up every ref to `refs/no-claude-backup/`, and outputs rollback + `--force-with-lease` push commands.
+   Refuses shallow clones, dirty worktrees, and colliding replacement identities; preserves clean pre-taint commit SHAs & GPG signatures; verifies `^{tree}` hashes; reports dropped GPG/SSH signature counts; backs up all refs to `refs/no-claude-backup/`; applies updates in a single atomic `git update-ref --stdin` transaction; and outputs rollback + `--force-with-lease` push commands.
 
 ## Deterministic Exit Codes
 - `0`: Success / policy check passed.

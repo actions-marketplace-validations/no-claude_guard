@@ -1,6 +1,6 @@
 {
   "name": "no-anthropic",
-  "version": "1.2.0",
+  "version": "1.2.1",
   "description": "All-in-one open-source CLI, MCP server & GitHub Action to block Anthropic Claude crawlers, Claude Code agents, scrub Claude commits safely, and optionally adopt MITNC-1.1 / MITNC-1.0 with OSI/contributor guardrails.",
   "keywords": [
     "no-anthropic",

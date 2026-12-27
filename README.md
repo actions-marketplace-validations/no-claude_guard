@@ -34,9 +34,10 @@ npx no-anthropic on --mode soft         # or --mode strict --author "Your Name" 
 npx no-anthropic off                    # cleanly strips blocks & restores snapshotted MIT/Apache LICENSE!
 npx no-anthropic toggle                 # flips ON <-> OFF reusing your remembered options
 
-# Safe Git History Scrubbing (strips existing Claude trailers; refuses shallow clones & backs up every ref)
-npx no-anthropic scrub-history --dry-run
-npx no-anthropic scrub-history          # prints exact --force-with-lease push & rollback commands
+# Safe Git History Scrubbing (dry-run by default; pass --apply to rewrite)
+npx no-anthropic scrub-history                       # preview commits, refs, & dropped GPG sigs
+npx no-anthropic scrub-history --apply --all-refs    # atomic rewrite across all branches & tags
+npx no-anthropic scrub-history --email bot@example.com --trailer "^Co-Authored-By: Bot" --as "Your Name <you@example.com>" --apply
 
 # Network-Layer IP Blocking: Fetch live CIDRs from https://claude.com/crawling/bots.json
 npx no-anthropic sync-ips --format nginx        # or: cloudflare | caddy | apache | iptables | json
@@ -109,10 +110,11 @@ Before touching `LICENSE` in `strict` mode, `no-anthropic` inspects `git shortlo
 - **OCI / Docker (`Dockerfile`)**: Updates existing `LABEL org.opencontainers.image.licenses` to `"LicenseRef-MITNC-1.1"` when present.
 
 ### 4. Safe Git History Scrubbing (`npx no-anthropic scrub-history`)
-When Claude attribution trailers (`Co-Authored-By: Claude`, `noreply@anthropic.com`, `Generated with Claude Code`) are already committed to history:
-- **Refuses shallow clones** (`git rev-parse --is-shallow-repository`) so early history is never silently truncated.
-- **Preserves untouched ancestor commits**: Every clean commit prior to the earliest tainted commit keeps its exact original SHA and GPG signature.
-- **Full ref backups + safe push guidance**: Automatically backs up all branches and tags under `refs/no-claude-backup/<timestamp>/...` before rewriting, never auto-pushes, and outputs the exact rollback and `git push --force-with-lease` commands.
+When Claude attribution trailers (`Co-Authored-By: Claude`, `noreply@anthropic.com`, `Generated with Claude Code`) — or any custom `--email`, `--name`, or `--trailer` regex — are already committed to history (safety design inspired in part by [@ajowens001](https://github.com/ajowens001)'s `git-strip-identity`):
+- **Dry-run by default (`--apply` required):** Running `npx no-anthropic scrub-history` previews every affected commit, ref, and dropped GPG/SSH signature without mutating anything until you pass `--apply`.
+- **Refuses shallow clones, dirty worktrees & colliding identities:** Checks `git rev-parse --is-shallow-repository`, requires a clean worktree on `--apply`, and rejects replacement identities (`--as "Name <email>"`) that match the identity being removed.
+- **Preserves untouched ancestor commits & verifies tree hashes:** Every clean commit prior to the earliest tainted commit keeps its exact original SHA and GPG signature; every rewritten commit is verified to keep the exact same `^{tree}` hash (`0` file changes).
+- **Atomic multi-ref & annotated-tag rewrites (`--all-refs`):** Backs up all branches and tags under `refs/no-claude-backup/<timestamp>/...`, applies all changed refs in a single atomic `git update-ref --stdin` transaction (re-writing annotated tags and reporting dropped PGP/SSH signatures), never auto-pushes, and prints exact rollback and `git push --atomic --force-with-lease` commands.
 
 ### 5. Real Network-Layer IP Blocking (`npx no-anthropic sync-ips`)
 Anthropic publishes its official crawler IP ranges at `https://claude.com/crawling/bots.json`. Sync live CIDRs directly into production configs:

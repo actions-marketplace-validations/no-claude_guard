@@ -37,18 +37,25 @@ import {
   promptSelect,
 } from './tui.js';
 
-const VERSION = '1.2.0';
+const VERSION = '1.2.1';
 
 interface ParsedArgs {
   command: string;
   flags: Record<string, string | boolean>;
+  multiFlags: Record<string, string[]>;
   positionals: string[];
 }
 
 function parseArgs(argv: string[]): ParsedArgs {
   const flags: Record<string, string | boolean> = {};
+  const multiFlags: Record<string, string[]> = {};
   const positionals: string[] = [];
   let i = 0;
+
+  const pushMulti = (key: string, val: string) => {
+    if (!multiFlags[key]) multiFlags[key] = [];
+    multiFlags[key].push(val);
+  };
 
   const booleanFlags = new Set([
     'help',
@@ -58,6 +65,8 @@ function parseArgs(argv: string[]): ParsedArgs {
     'yes',
     'y',
     'dry-run',
+    'apply',
+    'all-refs',
     'force-relicense',
     'edge',
     'no-edge',
@@ -86,12 +95,15 @@ function parseArgs(argv: string[]): ParsedArgs {
         const key = arg.slice(2, eqIdx);
         const val = arg.slice(eqIdx + 1);
         flags[key] = val;
+        pushMulti(key, val);
       } else {
         const key = arg.slice(2);
         if (booleanFlags.has(key)) {
           flags[key] = true;
         } else if (i + 1 < argv.length && !argv[i + 1].startsWith('-')) {
-          flags[key] = argv[i + 1];
+          const val = argv[i + 1];
+          flags[key] = val;
+          pushMulti(key, val);
           i++;
         } else {
           flags[key] = true;
@@ -102,7 +114,9 @@ function parseArgs(argv: string[]): ParsedArgs {
       if (booleanFlags.has(short)) {
         flags[short] = true;
       } else if (i + 1 < argv.length && !argv[i + 1].startsWith('-')) {
-        flags[short] = argv[i + 1];
+        const val = argv[i + 1];
+        flags[short] = val;
+        pushMulti(short, val);
         i++;
       } else {
         flags[short] = true;
@@ -136,7 +150,7 @@ function parseArgs(argv: string[]): ParsedArgs {
     command = positionals.shift()!;
   }
 
-  return { command, flags, positionals };
+  return { command, flags, multiFlags, positionals };
 }
 
 function printHelp(): void {
@@ -175,7 +189,7 @@ function printHelp(): void {
     `    ${c.cyan('check-pr')}       Scan git commits, PR metadata, & MCP configs for Claude attribution`
   );
   console.log(
-    `    ${c.cyan('scrub-history')}  Safely strip Claude trailers from git history (refuses shallow clones, backs up refs)`
+    `    ${c.cyan('scrub-history')}  Safely strip Claude or custom identities from git history (dry-run by default; pass --apply)`
   );
   console.log(
     `    ${c.cyan('mcp')}            Start zero-dependency stdio MCP server for Cursor/Codex/Gemini/Antigravity/Cline`
@@ -195,7 +209,7 @@ function printHelp(): void {
     `    ${c.yellow('--license-version <1.1|1.0>')}  Choose MITNC-1.1 (default: No Capture) or MITNC-1.0 (frozen)`
   );
   console.log(
-    `    ${c.yellow('--author "<name>"')}        Copyright holder for MITNC-1.0 (auto-detected by default)`
+    `    ${c.yellow('--author "<name>"')}        Copyright holder for MITNC-1.1 / 1.0 (auto-detected by default)`
   );
   console.log(
     `    ${c.yellow('--crawlers <all|training-only>')}  Block all Anthropic bots (default) or AI training only`
@@ -219,10 +233,32 @@ function printHelp(): void {
     `    ${c.yellow('--dir <path>')}             Target repository directory (default: current directory)`
   );
   console.log('');
+  console.log(`  ${c.bold('SCRUB-HISTORY OPTIONS')}`);
+  console.log(
+    `    ${c.yellow('--apply')}                  Execute rewrite (dry-run preview is default for safety)`
+  );
+  console.log(
+    `    ${c.yellow('--all-refs')}               Atomically rewrite all local branches & annotated tags`
+  );
+  console.log(
+    `    ${c.yellow('--email <addr>')}           Custom email to strip (repeatable; defaults to Claude/Anthropic)`
+  );
+  console.log(
+    `    ${c.yellow('--name <name>')}            Custom author/committer name to strip (repeatable)`
+  );
+  console.log(
+    `    ${c.yellow('--trailer <regex>')}        Custom commit-message line regex to strip (repeatable)`
+  );
+  console.log(
+    `    ${c.yellow('--as "Name <email>"')}      Replacement author/committer identity (defaults to git config)`
+  );
+  console.log('');
   console.log(`  ${c.bold('EXAMPLES')}`);
   console.log(`    $ npx no-anthropic on --mode soft`);
   console.log(`    $ npx no-anthropic toggle`);
   console.log(`    $ npx no-anthropic off`);
+  console.log(`    $ npx no-anthropic scrub-history                  # safe dry-run preview`);
+  console.log(`    $ npx no-anthropic scrub-history --apply --all-refs`);
   console.log(`    $ npx no-anthropic mcp`);
   console.log(`    $ npx no-anthropic sync-ips --format nginx`);
   console.log('');
@@ -535,10 +571,10 @@ async function runInitCommand(flags: Record<string, string | boolean>): Promise<
         },
         {
           value: 'strict',
-          label: `Strict Mode — Switch to MIT + NO CLAUDE License (MITNC-1.0)${
+          label: `Strict Mode — Switch to MITNC-1.1 / MITNC-1.0${
             hasHighRelicenseRisk ? ' [⚠️ Legal Warning Detected]' : ''
           }`,
-          hint: 'Snapshots original LICENSE & rewrites monorepo manifests / HF cards to MITNC-1.0 + full block.',
+          hint: 'Snapshots original LICENSE & rewrites monorepo manifests / HF cards / Dockerfile to MITNC + full block.',
         },
       ],
       0
@@ -549,7 +585,7 @@ async function runInitCommand(flags: Record<string, string | boolean>): Promise<
       console.log(`  ${c.yellow('⚠  OSI & Enterprise Compliance Notice:')}`);
       console.log(
         `     ${c.dim(
-          'MITNC-1.0 excludes a specific company (Anthropic), making it a "Source-Available" license rather than OSI-approved'
+          'MITNC restricts excluded parties, making it a "Source-Available" license rather than OSI-approved'
         )}`
       );
       console.log(
@@ -577,7 +613,7 @@ async function runInitCommand(flags: Record<string, string | boolean>): Promise<
             },
             {
               value: 'override',
-              label: 'Proceed with MITNC-1.0 anyway (I hold a CLA / full copyright authority)',
+              label: 'Proceed with MITNC anyway (I hold a CLA / full copyright authority)',
               hint: 'Sets --force-relicense for this run.',
             },
             {
@@ -742,7 +778,7 @@ async function runAuditCommand(flags: Record<string, string | boolean>): Promise
   printBanner(VERSION);
   printAuditSummary(audit);
 
-  console.log(`  ${c.bold('MITNC-1.0 Relicensing & Compliance Risk Assessment')}`);
+  console.log(`  ${c.bold('MITNC Relicensing & Compliance Risk Assessment')}`);
   for (const risk of audit.relicenseRisks) {
     const tag =
       risk.severity === 'high'
@@ -871,19 +907,53 @@ async function runCheckPrCommand(flags: Record<string, string | boolean>): Promi
   }
 }
 
-async function runScrubHistoryCommand(
+function parseReplacementIdentity(
   flags: Record<string, string | boolean>
+): { replacementName?: string; replacementEmail?: string } {
+  let replacementName =
+    typeof flags['replace-name'] === 'string'
+      ? flags['replace-name'].trim()
+      : undefined;
+  let replacementEmail =
+    typeof flags['replace-email'] === 'string'
+      ? flags['replace-email'].trim()
+      : undefined;
+
+  if (typeof flags.as === 'string' && flags.as.trim()) {
+    const m = flags.as.trim().match(/^(.+?)\s*<([^>]+)>$/);
+    if (!m) {
+      throw new ScrubSafetyError(
+        `Invalid --as value "${flags.as}". Expected format: "Name <email@example.com>".`
+      );
+    }
+    replacementName = replacementName || m[1].trim();
+    replacementEmail = replacementEmail || m[2].trim();
+  }
+
+  return { replacementName, replacementEmail };
+}
+
+async function runScrubHistoryCommand(
+  flags: Record<string, string | boolean>,
+  multiFlags: Record<string, string[]>
 ): Promise<void> {
   const rootDir = path.resolve(
     typeof flags.dir === 'string' ? flags.dir : process.cwd()
   );
-  const dryRun = Boolean(flags['dry-run']);
+  // Safe by default: dry-run unless --apply is explicitly passed (--dry-run always wins)
+  const dryRun = Boolean(flags['dry-run']) || !Boolean(flags.apply);
+  const allRefs = Boolean(flags['all-refs']);
+  const { replacementName, replacementEmail } = parseReplacementIdentity(flags);
 
   const res = scrubHistory({
     rootDir,
     dryRun,
-    replacementName: typeof flags.name === 'string' ? flags.name : undefined,
-    replacementEmail: typeof flags.email === 'string' ? flags.email : undefined,
+    allRefs,
+    emails: multiFlags.email,
+    names: multiFlags.name,
+    trailerPatterns: multiFlags.trailer,
+    replacementName,
+    replacementEmail,
   });
 
   if (flags.json) {
@@ -892,19 +962,23 @@ async function runScrubHistoryCommand(
   }
 
   printBanner(VERSION);
+  const scopeLabel = res.allRefs
+    ? 'All local branches & tags'
+    : `Branch: ${res.branch}`;
+
   if (res.taintedCommits.length === 0) {
     console.log(
-      `  ${c.green('✔')} Scanned ${res.totalCommitsScanned} commit(s) on ${c.bold(
-        res.branch
-      )}: no Claude/Anthropic trailers or identities found.`
+      `  ${c.green('✔')} Scanned ${res.totalCommitsScanned} commit(s) (${c.bold(
+        scopeLabel
+      )}): no matching trailers or identities found.`
     );
     console.log('');
     return;
   }
 
   console.log(
-    `  ${dryRun ? c.yellow('DRY RUN SCRUB PREVIEW') : c.green('HISTORY SCRUBBED')} — Branch: ${c.bold(
-      res.branch
+    `  ${dryRun ? c.yellow('DRY RUN SCRUB PREVIEW') : c.green('HISTORY SCRUBBED')} — ${c.bold(
+      scopeLabel
     )}`
   );
   console.log(
@@ -921,6 +995,23 @@ async function runScrubHistoryCommand(
   console.log(
     `    • Descendant clean re-parented: ${res.reparentedCleanCommits}`
   );
+  console.log(
+    `    • GPG/SSH signatures dropped:   ${
+      res.droppedSignaturesCount > 0
+        ? c.yellow(String(res.droppedSignaturesCount))
+        : c.green('0')
+    }`
+  );
+  console.log(
+    `    • Tree-hash integrity verified: ${
+      res.treeIntegrityVerified
+        ? c.green('✔ verified (0 file diffs)')
+        : c.red('✖ mismatch')
+    }`
+  );
+  console.log(
+    `    • Refs to update:               ${res.changedRefs.length}`
+  );
   if (res.backupNamespace) {
     console.log(
       `    • Backup refs saved:            ${c.cyan(
@@ -931,14 +1022,34 @@ async function runScrubHistoryCommand(
   console.log('');
 
   for (const item of res.taintedCommits) {
+    const sigTag = item.hadSignature ? c.yellow(' [sig dropped]') : '';
     console.log(
       `    • ${c.dim(item.oldSha.slice(0, 7))}${
         item.newSha ? ` -> ${c.green(item.newSha.slice(0, 7))}` : ''
-      } "${item.subject}" ${c.dim(`(${item.reason})`)}`
+      } "${item.subject}" ${c.dim(`(${item.reason})`)}${sigTag}`
     );
   }
 
-  if (res.rollbackCommand || res.recommendedPushCommand) {
+  if (res.changedRefs.length > 0) {
+    console.log('');
+    console.log(`  ${c.bold('Refs:')}`);
+    for (const ref of res.changedRefs) {
+      console.log(
+        `    • ${c.cyan(ref.refName)}: ${c.dim(ref.oldSha.slice(0, 7))}${
+          ref.newSha ? ` -> ${c.green(ref.newSha.slice(0, 7))}` : ' -> (planned)'
+        }`
+      );
+    }
+  }
+
+  if (dryRun) {
+    console.log('');
+    console.log(
+      `  ${c.yellow('ℹ')} Dry run only — no refs were modified. Re-run with ${c.bold(
+        '--apply'
+      )} to execute this rewrite.`
+    );
+  } else if (res.rollbackCommand || res.recommendedPushCommand) {
     console.log('');
     if (res.rollbackCommand) {
       console.log(`  ${c.bold('Rollback:')}   ${c.dim(res.rollbackCommand)}`);
@@ -1076,8 +1187,8 @@ async function runBatchCommand(flags: Record<string, string | boolean>): Promise
         },
         {
           value: 'strict',
-          label: 'Strict Mode — Adopt MITNC-1.0 (Auto-downgrades multi-contributor/GPL repos to Soft Mode)',
-          hint: 'Switches sole-author repos to MITNC-1.0 while automatically protecting multi-contributor repos safely.',
+          label: 'Strict Mode — Adopt MITNC-1.1 / 1.0 (Auto-downgrades multi-contributor/GPL repos to Soft Mode)',
+          hint: 'Switches sole-author repos to MITNC while automatically protecting multi-contributor repos safely.',
         },
       ],
       0
@@ -1156,7 +1267,7 @@ async function runBatchCommand(flags: Record<string, string | boolean>): Promise
 }
 
 async function main(): Promise<void> {
-  const { command, flags } = parseArgs(process.argv.slice(2));
+  const { command, flags, multiFlags } = parseArgs(process.argv.slice(2));
 
   if (command === 'mcp') {
     startMcpStdioServer();
@@ -1197,7 +1308,7 @@ async function main(): Promise<void> {
       await runCheckPrCommand(flags);
       break;
     case 'scrub-history':
-      await runScrubHistoryCommand(flags);
+      await runScrubHistoryCommand(flags, multiFlags);
       break;
     case 'sync-ips':
       await runSyncIpsCommand(flags);

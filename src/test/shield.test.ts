@@ -660,7 +660,7 @@ test('MITNC-1.1 default vs frozen MITNC-1.0 option + Dockerfile OCI label suppor
   assert.ok(renderMitnc11License('2026', 'The Shop').includes('Section 2(e)'));
 });
 
-test('scrubHistory refuses shallow clones, preserves pre-taint SHAs, backs up refs, and scrubs Claude trailers', (t) => {
+test('scrubHistory enforces safety guards, CLI dry-run default, custom identities, and atomic --all-refs multi-branch + annotated tag rewrites', (t) => {
   const originDir = makeTempDir('scrub-origin');
   const shallowDir = makeTempDir('scrub-shallow');
   t.after(() => {
@@ -676,11 +676,28 @@ test('scrubHistory refuses shallow clones, preserves pre-taint SHAs, backs up re
     encoding: 'utf8',
   }).trim();
 
+  // Create a clean pre-taint branch that should remain completely untouched
+  execFileSync('git', ['branch', 'clean-branch'], {
+    cwd: originDir,
+    stdio: 'ignore',
+  });
+
   fs.writeFileSync(path.join(originDir, 'b.txt'), 'v2\n', 'utf8');
   commitAll(
     originDir,
     'feat: assisted change\n\nCo-Authored-By: Claude <noreply@anthropic.com>\nGenerated with [Claude Code](https://claude.ai/code)'
   );
+
+  // Annotated tag on the tainted commit + feature branch off it
+  execFileSync(
+    'git',
+    ['tag', '-a', 'v0.2.0', '-m', 'Release v0.2.0'],
+    { cwd: originDir, stdio: 'ignore' }
+  );
+  execFileSync('git', ['branch', 'feature-after-taint'], {
+    cwd: originDir,
+    stdio: 'ignore',
+  });
 
   fs.writeFileSync(path.join(originDir, 'c.txt'), 'v3\n', 'utf8');
   commitAll(originDir, 'feat: clean follow-up commit');
@@ -700,41 +717,150 @@ test('scrubHistory refuses shallow clones, preserves pre-taint SHAs, backs up re
     }
   );
 
-  // 2. Dry run previews exact counts without changing HEAD
+  // 2. Verify colliding replacement identity is refused cleanly
+  assert.throws(
+    () =>
+      scrubHistory({
+        rootDir: originDir,
+        dryRun: true,
+        replacementEmail: 'noreply@anthropic.com',
+      }),
+    (err: unknown) => {
+      assert.ok(err instanceof ScrubSafetyError);
+      assert.match(err.message, /matches the identity being removed/i);
+      return true;
+    }
+  );
+
+  // 3. CLI scrub-history MUST default to dry-run without --apply!
+  const cliPath = path.resolve('dist/cli.js');
   const oldHead = execFileSync('git', ['rev-parse', 'HEAD'], {
     cwd: originDir,
     encoding: 'utf8',
   }).trim();
-  const preview = scrubHistory({ rootDir: originDir, dryRun: true });
-  assert.equal(preview.untouchedCommitsPreserved, 1);
-  assert.equal(preview.taintedCommits.length, 1);
-  assert.equal(preview.reparentedCleanCommits, 1);
+  const cliPreview = spawnSync(
+    process.execPath,
+    [cliPath, 'scrub-history', '--dir', originDir, '--all-refs', '--json'],
+    { encoding: 'utf8' }
+  );
+  assert.equal(cliPreview.status, 0);
+  const previewJson = JSON.parse(cliPreview.stdout);
+  assert.equal(previewJson.dryRun, true);
+  assert.equal(previewJson.untouchedCommitsPreserved, 1);
+  assert.equal(previewJson.taintedCommits.length, 1);
+  assert.equal(previewJson.reparentedCleanCommits, 1);
+  assert.equal(previewJson.changedRefs.length, 3); // current branch + feature-after-taint + v0.2.0 annotated tag
   assert.equal(
     execFileSync('git', ['rev-parse', 'HEAD'], {
       cwd: originDir,
       encoding: 'utf8',
     }).trim(),
-    oldHead
+    oldHead,
+    'Default CLI scrub-history without --apply must not mutate HEAD'
   );
 
-  // 3. Real scrub preserves cleanSha1 untouched, backs up refs, and passes checkPr afterward!
-  const result = scrubHistory({ rootDir: originDir });
-  assert.equal(result.untouchedCommitsPreserved, 1);
-  assert.equal(result.taintedCommits.length, 1);
-  assert.ok(result.backupNamespace?.startsWith('refs/no-claude-backup/'));
-  assert.ok(result.backedUpRefsCount >= 1);
-  assert.match(result.recommendedPushCommand || '', /--force-with-lease/);
+  // 4. Execute atomic --all-refs rewrite via CLI --apply
+  const cliApply = spawnSync(
+    process.execPath,
+    [
+      cliPath,
+      'scrub-history',
+      '--dir',
+      originDir,
+      '--all-refs',
+      '--apply',
+      '--json',
+    ],
+    { encoding: 'utf8' }
+  );
+  assert.equal(cliApply.status, 0);
+  const applyJson = JSON.parse(cliApply.stdout);
+  assert.equal(applyJson.dryRun, false);
+  assert.equal(applyJson.treeIntegrityVerified, true);
+  assert.equal(applyJson.droppedSignaturesCount, 0);
+  assert.equal(applyJson.changedRefs.length, 3);
+  assert.ok(applyJson.backupNamespace?.startsWith('refs/no-claude-backup/'));
+  assert.match(
+    applyJson.recommendedPushCommand || '',
+    /--atomic --force-with-lease origin --all --tags/
+  );
+  assert.match(applyJson.rollbackCommand || '', /lstrip=3/);
 
-  // Verify clean commit #1 kept its EXACT original SHA!
+  // Verify clean commit #1 AND clean-branch kept their EXACT original SHA!
   const rootCommitAfter = execFileSync('git', ['rev-list', '--max-parents=0', 'HEAD'], {
     cwd: originDir,
     encoding: 'utf8',
   }).trim();
   assert.equal(rootCommitAfter, cleanSha1, 'Pre-taint ancestor SHA must remain identical');
+  const cleanBranchSha = execFileSync('git', ['rev-parse', 'clean-branch'], {
+    cwd: originDir,
+    encoding: 'utf8',
+  }).trim();
+  assert.equal(cleanBranchSha, cleanSha1, 'Untainted branch must keep original SHA');
 
-  // Verify checkPr now passes 100% cleanly!
+  // Verify annotated tag v0.2.0 now points to the rewritten commit (matching feature-after-taint)
+  const tagTargetAfter = execFileSync('git', ['rev-parse', 'v0.2.0^{commit}'], {
+    cwd: originDir,
+    encoding: 'utf8',
+  }).trim();
+  const featureShaAfter = execFileSync('git', ['rev-parse', 'feature-after-taint'], {
+    cwd: originDir,
+    encoding: 'utf8',
+  }).trim();
+  assert.equal(tagTargetAfter, featureShaAfter);
+  assert.equal(
+    execFileSync('git', ['cat-file', '-t', 'v0.2.0'], {
+      cwd: originDir,
+      encoding: 'utf8',
+    }).trim(),
+    'tag',
+    'Annotated tag must remain an annotated tag object'
+  );
+
+  // Verify checkPr now passes 100% cleanly & files are intact!
   assert.equal(checkPr({ rootDir: originDir }).passed, true);
-  // Verify files are intact
   assert.equal(fs.readFileSync(path.join(originDir, 'b.txt'), 'utf8'), 'v2\n');
   assert.equal(fs.readFileSync(path.join(originDir, 'c.txt'), 'utf8'), 'v3\n');
+
+  // 5. Verify custom --email / --trailer / --as scrubbing on a fresh commit
+  fs.writeFileSync(path.join(originDir, 'd.txt'), 'v4\n', 'utf8');
+  commitAll(
+    originDir,
+    'chore: custom bot commit\n\nBot-Stamp: secret-agent-99',
+    'Custom Bot',
+    'bot@example.org'
+  );
+  const customApply = spawnSync(
+    process.execPath,
+    [
+      cliPath,
+      'scrub-history',
+      '--dir',
+      originDir,
+      '--email',
+      'bot@example.org',
+      '--trailer',
+      '^Bot-Stamp:',
+      '--as',
+      'Alice Human <alice@example.com>',
+      '--apply',
+      '--json',
+    ],
+    { encoding: 'utf8' }
+  );
+  assert.equal(customApply.status, 0);
+  const customJson = JSON.parse(customApply.stdout);
+  assert.equal(customJson.taintedCommits.length, 1);
+  assert.equal(customJson.treeIntegrityVerified, true);
+
+  const headAuthorEmail = execFileSync('git', ['log', '-1', '--format=%ae'], {
+    cwd: originDir,
+    encoding: 'utf8',
+  }).trim();
+  const headBody = execFileSync('git', ['log', '-1', '--format=%B'], {
+    cwd: originDir,
+    encoding: 'utf8',
+  });
+  assert.equal(headAuthorEmail, 'alice@example.com');
+  assert.doesNotMatch(headBody, /Bot-Stamp:/);
 });
